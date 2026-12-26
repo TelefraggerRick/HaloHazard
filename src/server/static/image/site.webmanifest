@@ -1,0 +1,20 @@
+{
+    "name": "HaloHazard",
+    "short_name": "HaloHazard",
+    "description": "HaloHazard Single-Card Wi-Fi SDR FPV Race Timing (Built on RotorHazard)",
+    "icons": [
+        {
+            "src": "/static/image/android-chrome-192x192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "/static/image/android-chrome-512x512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        }
+    ],
+    "theme_color": "#0d1320",
+    "background_color": "#0d1320",
+    "display": "standalone"
+}

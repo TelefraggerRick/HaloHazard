@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="HaloHazard — Live RF Spectrum &amp; Gate Monitor">
+  <title>RF Monitor: HaloHazard</title>
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/image/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/image/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/static/image/favicon-16x16.png">
+  <link rel="manifest" href="/static/image/site.webmanifest">
+  <link rel="mask-icon" href="/static/image/safari-pinned-tab.svg" color="#00b8ec">
+  <link rel="shortcut icon" href="/static/image/favicon.ico">
+  <meta name="theme-color" content="#0d1320">
+
+  <script src="/static/svgasset.js"></script>
+
+  <style>
+    @font-face {
+      font-family: 'Barlow';
+      font-style: normal;
+      font-weight: 400;
+      src: local(''),
+           url('/static/fonts/BarlowRH-Light.woff2') format('woff2'),
+           url('/static/fonts/BarlowRH-Light.woff') format('woff');
+    }
+    @font-face {
+      font-family: 'Barlow';
+      font-style: normal;
+      font-weight: 700;
+      src: local(''),
+           url('/static/fonts/BarlowRH-Bold.woff2') format('woff2'),
+           url('/static/fonts/BarlowRH-Bold.woff') format('woff');
+    }
+
+    :root {
+      --bg-light: #f4f7fb;
+      --bg-dark: #0d1320;
+      --panel-light: #ffffff;
+      --panel-dark: #141d2f;
+      --panel-sub-light: #eef3fa;
+      --panel-sub-dark: #0a101d;
+      --border-light: #cfd8e6;
+      --border-dark: #253552;
+      --text-light: #0f172a;
+      --text-dark: #e6edf7;
+      --muted-light: #475569;
+      --muted-dark: #8fa1bf;
+      --brand-light: #007ea8;
+      --brand-dark: #00d4ff;
+      --header-bg: #080d17;
+      --header-border: #1d2c47;
+      --primary-hi: hsl(197, 78%, 38.5%);
+      --primary-lo: hsl(197, 78%, 26.5%);
+      --warn-color: #ff6719;
+      --ok-color: #12d69e;
+
+      --bg: var(--bg-light);
+      --panel: var(--panel-light);
+      --panel-sub: var(--panel-sub-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --brand-color: var(--brand-light);
+
+      color-scheme: light dark;
+      accent-color: var(--brand-color);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--bg-dark);
+        --panel: var(--panel-dark);
+        --panel-sub: var(--panel-sub-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --brand-color: var(--brand-dark);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --panel: light-dark(var(--panel-light), var(--panel-dark));
+        --panel-sub: light-dark(var(--panel-sub-light), var(--panel-sub-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --brand-color: light-dark(var(--brand-light), var(--brand-dark));
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Barlow', sans-serif;
+      font-variant-numeric: tabular-nums;
+      background: var(--bg);
+      color: var(--text);
+      accent-color: var(--brand-color);
+      min-height: 100vh;
+    }
+    body {
+      font-size: 1.08rem;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Unified HaloHazard Sticky Top Header Bar (matches layout.html / rotorhazard.css) */
+    body > header {
+      background: var(--header-bg);
+      border-bottom: 1px solid var(--header-border);
+      color: #f1f5f9;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 0.75rem;
+      position: sticky;
+      top: 0;
+      line-height: 1;
+      z-index: 150;
+    }
+    #timer-name {
+      margin: 0.45rem 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42em;
+      font-size: 1.12rem;
+      font-weight: 700;
+      letter-spacing: 0.015em;
+      color: #f8fafc;
+      text-decoration: none;
+    }
+    #timer-name img {
+      height: 1.45em;
+      width: 1.45em;
+      flex-shrink: 0;
+    }
+    nav ul {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    nav li {
+      margin: 0.55rem 0.85em;
+    }
+    nav a {
+      color: #e2e8f0;
+      text-decoration: none;
+      font-size: 1.05rem;
+      transition: color 0.12s linear;
+    }
+    nav a:hover,
+    nav a.active {
+      color: #00d4ff;
+    }
+    nav a.active {
+      font-weight: 700;
+    }
+
+    /* Page Banner */
+    .page-banner {
+      background: linear-gradient(to right, var(--primary-hi), var(--primary-lo));
+      color: #ffffff;
+      padding: 0.45rem 1.25rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .banner-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-badge {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--ok-color);
+      box-shadow: 0 0 10px var(--ok-color);
+      flex-shrink: 0;
+    }
+    .brand-badge.offline {
+      background: var(--warn-color);
+      box-shadow: 0 0 10px var(--warn-color);
+    }
+    .page-banner h1 {
+      font-size: 1.12rem;
+      margin: 0;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .banner-sub {
+      font-size: 0.88rem;
+      color: rgba(255, 255, 255, 0.9);
+    }
+
+    main {
+      flex: 1;
+      padding: 16px 20px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      max-width: 1560px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    button, .btn-link, select {
+      font-family: inherit;
+      background: linear-gradient(to bottom, var(--primary-hi) 0%, var(--primary-lo) 100%);
+      color: #ffffff;
+      border: 2px solid var(--primary-lo);
+      border-radius: 0.3rem;
+      padding: 5px 12px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      transition: filter 0.12s, border-color 0.12s;
+    }
+    button:hover, .btn-link:hover, select:hover {
+      filter: brightness(1.1);
+    }
+    select option {
+      background: #0d1320;
+      color: #f1f5f9;
+    }
+    button.accent {
+      background: linear-gradient(to bottom, #ff8533 0%, #d9530f 100%);
+      border-color: #b84309;
+      color: #ffffff;
+    }
+
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .control-group label {
+      font-size: 0.92rem;
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    input[type="range"] {
+      width: 190px;
+      cursor: pointer;
+    }
+
+    @supports not (accent-color: var(--brand-color)) {
+      input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        background: transparent;
+      }
+      input[type="range"]::-webkit-slider-runnable-track {
+        width: 100%;
+        height: 8px;
+        background: linear-gradient(to right, var(--brand-color) var(--progress, 50%), #334155 var(--progress, 50%));
+        border-radius: 4px;
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        height: 16px;
+        width: 16px;
+        border-radius: 50%;
+        background: var(--brand-color);
+        margin-top: -4px;
+      }
+    }
+
+    .clip-pill {
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      background: rgba(18, 214, 158, 0.14);
+      color: #0fa97c;
+      border: 1px solid rgba(18, 214, 158, 0.4);
+    }
+    @media (prefers-color-scheme: dark) {
+      .clip-pill { color: var(--ok-color); }
+    }
+    .clip-pill.clipping {
+      background: rgba(255, 103, 25, 0.18);
+      color: var(--warn-color);
+      border-color: var(--warn-color);
+    }
+
+    .grid-two {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+    @media (min-width: 1080px) {
+      .grid-two {
+        grid-template-columns: 1.15fr 1fr;
+      }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-head h2 {
+      margin: 0;
+      font-size: 1.02rem;
+      font-weight: 700;
+    }
+    .sub {
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    canvas {
+      width: 100%;
+      height: 290px;
+      background: #080d17;
+      border: 1px solid #1e2d47;
+      border-radius: 6px;
+      display: block;
+    }
+
+    .seats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 10px;
+    }
+
+    .seat-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .seat-card.crossing {
+      border-color: var(--ok-color);
+      box-shadow: 0 0 0 1px rgba(18, 214, 158, 0.4);
+    }
+    .seat-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 0.94rem;
+      font-weight: 700;
+    }
+    .seat-metrics {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .bar-track {
+      height: 8px;
+      background: var(--panel-sub);
+      border-radius: 4px;
+      overflow: hidden;
+      position: relative;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      transition: width 0.06s linear;
+    }
+
+    /* Unified Footer (matches layout.html) */
+    footer {
+      margin-top: auto;
+      padding: 0.65rem 0.5rem;
+      border-top: 1px solid var(--border);
+      text-align: center;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    footer p { margin: 0.25rem 0; }
+    footer a { color: inherit; text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+    footer .rh-logo { display: inline-block; margin: 0 0.3em; color: var(--text); }
+    footer svg { height: 2.15em; vertical-align: -0.62em; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/" id="timer-name"><img src="/static/image/HaloHazard Icon.svg" alt=""> HaloHazard</a>
+    <nav aria-label="Main Navigation">
+      <ul>
+        <li><a href="/event">Event</a></li>
+        <li><a href="/results">Results</a></li>
+        <li><a href="/current">Current</a></li>
+        <li><a href="/run">Run</a></li>
+        <li><a href="/marshal">Marshal</a></li>
+        <li><a href="/format">Format</a></li>
+        <li><a href="/halosdr/monitor" class="active">RF Monitor</a></li>
+        <li><a href="/settings">Settings</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <div class="page-banner">
+    <div class="banner-left">
+      <div id="statusDot" class="brand-badge"></div>
+      <h1>Live RF Spectrum &amp; Gate Spike Monitor</h1>
+    </div>
+    <div id="adapterSub" class="banner-sub">Connecting to HaloSDR engine...</div>
+  </div>
+
+  <main>
+    <section class="controls-bar">
+      <div class="control-group">
+        <label for="gainSlider">Fixed RF Gain:</label>
+        <button type="button" id="btnGainDown" title="Decrease gain by 2 dB (more attenuation)">-2 dB</button>
+        <input type="range" id="gainSlider" min="-18" max="48" step="1" value="12">
+        <button type="button" id="btnGainUp" title="Increase gain by 2 dB">+2 dB</button>
+        <strong id="gainReadout" style="min-width:120px;">+12.0 dB (0x43)</strong>
+        <button type="button" class="accent" id="btnAutoGain">Auto-Gain (-8 dBFS)</button>
+      </div>
+
+      <div class="control-group">
+        <label for="antSelect">Antennas:</label>
+        <select id="antSelect">
+          <option value="max">Max (Path A / B)</option>
+          <option value="mean">Average (A + B)</option>
+          <option value="a">Path A Only</option>
+          <option value="b">Path B Only</option>
+        </select>
+        <button type="button" id="btnClearHold">Reset Peak Hold</button>
+        <span id="clipBadge" class="clip-pill">ADC Linear (0.0% clip)</span>
+      </div>
+    </section>
+
+    <section class="seats-grid" id="seatsGrid"></section>
+
+    <section class="grid-two">
+      <div class="card">
+        <div class="card-head">
+          <h2>1024-Bin Baseband FFT Spectrum (dBFS)</h2>
+          <span class="sub" id="specMeta">LO — MHz | Span — MHz</span>
+        </div>
+        <canvas id="specCanvas" width="920" height="320"></canvas>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Gate Pass RSSI Envelope (1..254)</h2>
+          <div class="control-group">
+            <label for="focusSeat">Thresholds:</label>
+            <select id="focusSeat"></select>
+          </div>
+        </div>
+        <canvas id="scopeCanvas" width="820" height="320"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p><a href="/"><span class="rh-logo" id="footerLogo"></span></a> &middot; Built on <a href="https://github.com/RotorHazard/RotorHazard/" target="_blank" rel="noopener">RotorHazard</a></p>
+  </footer>
+
+  <script>
+    if (typeof svg_asset !== 'undefined' && svg_asset.logo) {
+      document.getElementById('footerLogo').innerHTML = svg_asset.logo;
+    }
+
+    const SEAT_COLORS = ['#00b8ec', '#ff7b29', '#12d69e', '#ff477e', '#eab308', '#a855f7', '#38bdf8', '#94a3b8'];
+    const gainSlider = document.getElementById('gainSlider');
+    const gainReadout = document.getElementById('gainReadout');
+    const antSelect = document.getElementById('antSelect');
+    const focusSeat = document.getElementById('focusSeat');
+    const specCanvas = document.getElementById('specCanvas');
+    const scopeCanvas = document.getElementById('scopeCanvas');
+    const specCtx = specCanvas.getContext('2d');
+    const scopeCtx = scopeCanvas.getContext('2d');
+
+    let sliderDragging = false;
+    let specPeakHold = null;
+    let specPeakCentre = 0;
+    const history = [];
+    const HISTORY_SEC = 14.0;
+    let latestSeats = [];
+
+    function syncRangeFallback() {
+      if (!CSS.supports('accent-color', 'auto')) {
+        const min = Number(gainSlider.min), max = Number(gainSlider.max), val = Number(gainSlider.value);
+        gainSlider.style.setProperty('--progress', `${((val - min) / (max - min)) * 100}%`);
+      }
+    }
+
+    async function sendControl(payload) {
+      try {
+        await fetch('/halosdr/api/control', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+      } catch (e) {}
+    }
+
+    gainSlider.addEventListener('pointerdown', () => { sliderDragging = true; });
+    gainSlider.addEventListener('pointerup', () => { sliderDragging = false; });
+    gainSlider.addEventListener('input', () => {
+      syncRangeFallback();
+      gainReadout.textContent = `${Number(gainSlider.value) >= 0 ? '+' : ''}${Number(gainSlider.value).toFixed(1)} dB`;
+    });
+    gainSlider.addEventListener('change', () => {
+      sliderDragging = false;
+      sendControl({gain_db: Number(gainSlider.value)});
+    });
+
+    document.getElementById('btnGainDown').addEventListener('click', () => {
+      const next = Math.max(-18, Number(gainSlider.value) - 2);
+      gainSlider.value = next;
+      syncRangeFallback();
+      sendControl({gain_db: next});
+    });
+    document.getElementById('btnGainUp').addEventListener('click', () => {
+      const next = Math.min(48, Number(gainSlider.value) + 2);
+      gainSlider.value = next;
+      syncRangeFallback();
+      sendControl({gain_db: next});
+    });
+    document.getElementById('btnAutoGain').addEventListener('click', () => {
+      sendControl({apply_suggested: true});
+    });
+    antSelect.addEventListener('change', () => {
+      sendControl({antenna_mode: antSelect.value});
+    });
+    document.getElementById('btnClearHold').addEventListener('click', () => {
+      specPeakHold = null;
+    });
+
+    function renderSeats(seats) {
+      const grid = document.getElementById('seatsGrid');
+      if (focusSeat.options.length !== seats.length) {
+        focusSeat.innerHTML = '';
+        seats.forEach((s, i) => {
+          const opt = document.createElement('option');
+          opt.value = String(i);
+          opt.textContent = `Seat ${i + 1} (${s.frequency} MHz)`;
+          focusSeat.appendChild(opt);
+        });
+      } else {
+        seats.forEach((s, i) => {
+          focusSeat.options[i].textContent = `Seat ${i + 1} (${s.frequency} MHz)`;
+        });
+      }
+
+      grid.innerHTML = seats.map((s, i) => {
+        const pct = Math.min(100, Math.max(0, (s.rssi / 254) * 100)).toFixed(1);
+        const color = SEAT_COLORS[i % SEAT_COLORS.length];
+        return `
+          <div class="seat-card ${s.crossing ? 'crossing' : ''}">
+            <div class="seat-top">
+              <span style="color:${color}">Seat ${i + 1} &middot; ${s.frequency || 'OFF'} MHz</span>
+              <span>RSSI <strong>${s.rssi}</strong> <span style="color:var(--muted);font-weight:400">/ pk ${s.node_peak_rssi}</span></span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${pct}%;background:${color}"></div>
+            </div>
+            <div class="seat-metrics">
+              <span>${s.dbfs_combined.toFixed(1)} dBFS (A:${s.dbfs_a.toFixed(1)} B:${s.dbfs_b.toFixed(1)})</span>
+              <span>En:${s.enter_at} Ex:${s.exit_at}</span>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function drawSpectrum(spec, seats) {
+      const w = specCanvas.width, h = specCanvas.height;
+      specCtx.clearRect(0, 0, w, h);
+      const padL = 44, padR = 14, padT = 16, padB = 28;
+      const pw = w - padL - padR, ph = h - padT - padB;
+      const minDb = -85, maxDb = 0;
+
+      const yOf = db => padT + ph * (1 - (Math.min(maxDb, Math.max(minDb, db)) - minDb) / (maxDb - minDb));
+
+      specCtx.strokeStyle = '#182338';
+      specCtx.lineWidth = 1;
+      specCtx.fillStyle = '#8fa1bf';
+      specCtx.font = '12px Barlow, sans-serif';
+      for (let db = -80; db <= 0; db += 10) {
+        const y = yOf(db);
+        specCtx.beginPath();
+        specCtx.moveTo(padL, y);
+        specCtx.lineTo(w - padR, y);
+        specCtx.stroke();
+        if (db % 20 === 0) specCtx.fillText(`${db}`, 8, y + 4);
+      }
+
+      const yTarget = yOf(-8);
+      specCtx.strokeStyle = 'rgba(255, 123, 41, 0.5)';
+      specCtx.setLineDash([5, 5]);
+      specCtx.beginPath();
+      specCtx.moveTo(padL, yTarget);
+      specCtx.lineTo(w - padR, yTarget);
+      specCtx.stroke();
+      specCtx.setLineDash([]);
+
+      if (!spec || !spec.bins || !spec.bins.length || !spec.fs_mhz) {
+        specCtx.fillStyle = '#8fa1bf';
+        specCtx.fillText('Waiting for FFT spectrum frames...', padL + 16, padT + 30);
+        return;
+      }
+
+      const fStart = spec.centre_mhz - spec.fs_mhz / 2;
+      const fEnd = spec.centre_mhz + spec.fs_mhz / 2;
+      const xOfFreq = mhz => padL + pw * ((mhz - fStart) / spec.fs_mhz);
+
+      document.getElementById('specMeta').textContent =
+        `LO ${spec.centre_mhz.toFixed(1)} MHz | Span ${fStart.toFixed(0)}–${fEnd.toFixed(0)} MHz (${spec.fs_mhz.toFixed(0)} MS/s)`;
+
+      seats.forEach((s, idx) => {
+        if (!s.frequency || s.frequency < fStart || s.frequency > fEnd) return;
+        const x0 = Math.max(padL, xOfFreq(s.frequency - 8.5));
+        const x1 = Math.min(w - padR, xOfFreq(s.frequency + 8.5));
+        const xc = xOfFreq(s.frequency);
+        const col = SEAT_COLORS[idx % SEAT_COLORS.length];
+        specCtx.fillStyle = col + '18';
+        specCtx.fillRect(x0, padT, Math.max(2, x1 - x0), ph);
+        specCtx.strokeStyle = col + '99';
+        specCtx.beginPath();
+        specCtx.moveTo(xc, padT);
+        specCtx.lineTo(xc, padT + ph);
+        specCtx.stroke();
+        specCtx.fillStyle = col;
+        specCtx.fillText(`S${idx + 1} (${s.frequency})`, Math.min(w - padR - 68, Math.max(padL + 2, xc - 26)), padT + 13);
+      });
+
+      const bins = spec.bins;
+      if (!specPeakHold || specPeakHold.length !== bins.length || Math.abs(specPeakCentre - spec.centre_mhz) > 0.5) {
+        specPeakHold = bins.slice();
+        specPeakCentre = spec.centre_mhz;
+      } else {
+        for (let i = 0; i < bins.length; i++) {
+          if (bins[i] > specPeakHold[i]) specPeakHold[i] = bins[i];
+        }
+      }
+
+      specCtx.strokeStyle = 'rgba(255, 152, 56, 0.45)';
+      specCtx.lineWidth = 1.2;
+      specCtx.beginPath();
+      for (let i = 0; i < specPeakHold.length; i++) {
+        const x = padL + (i / (specPeakHold.length - 1)) * pw;
+        const y = yOf(specPeakHold[i]);
+        if (i === 0) specCtx.moveTo(x, y); else specCtx.lineTo(x, y);
+      }
+      specCtx.stroke();
+
+      specCtx.strokeStyle = '#00d4ff';
+      specCtx.lineWidth = 1.8;
+      specCtx.beginPath();
+      for (let i = 0; i < bins.length; i++) {
+        const x = padL + (i / (bins.length - 1)) * pw;
+        const y = yOf(bins[i]);
+        if (i === 0) specCtx.moveTo(x, y); else specCtx.lineTo(x, y);
+      }
+      specCtx.stroke();
+
+      specCtx.fillStyle = '#8fa1bf';
+      const stepMhz = spec.fs_mhz >= 60 ? 10 : 5;
+      const firstTick = Math.ceil(fStart / stepMhz) * stepMhz;
+      for (let f = firstTick; f <= fEnd; f += stepMhz) {
+        const x = xOfFreq(f);
+        specCtx.fillText(`${f}`, x - 14, h - 8);
+      }
+    }
+
+    function drawScope(seats) {
+      const w = scopeCanvas.width, h = scopeCanvas.height;
+      scopeCtx.clearRect(0, 0, w, h);
+      const padL = 40, padR = 14, padT = 16, padB = 28;
+      const pw = w - padL - padR, ph = h - padT - padB;
+      const yOf = rssi => padT + ph * (1 - Math.min(255, Math.max(0, rssi)) / 255);
+
+      scopeCtx.strokeStyle = '#182338';
+      scopeCtx.lineWidth = 1;
+      scopeCtx.fillStyle = '#8fa1bf';
+      scopeCtx.font = '12px Barlow, sans-serif';
+      for (let r = 0; r <= 250; r += 50) {
+        const y = yOf(r);
+        scopeCtx.beginPath();
+        scopeCtx.moveTo(padL, y);
+        scopeCtx.lineTo(w - padR, y);
+        scopeCtx.stroke();
+        scopeCtx.fillText(`${r}`, 8, y + 4);
+      }
+
+      const sel = Number(focusSeat.value || 0);
+      if (seats[sel]) {
+        const enY = yOf(seats[sel].enter_at);
+        const exY = yOf(seats[sel].exit_at);
+        scopeCtx.setLineDash([6, 4]);
+        scopeCtx.strokeStyle = 'rgba(18, 214, 158, 0.75)';
+        scopeCtx.beginPath(); scopeCtx.moveTo(padL, enY); scopeCtx.lineTo(w - padR, enY); scopeCtx.stroke();
+        scopeCtx.fillStyle = '#12d69e';
+        scopeCtx.fillText(`EnterAt (${seats[sel].enter_at})`, padL + 6, enY - 4);
+
+        scopeCtx.strokeStyle = 'rgba(255, 123, 41, 0.75)';
+        scopeCtx.beginPath(); scopeCtx.moveTo(padL, exY); scopeCtx.lineTo(w - padR, exY); scopeCtx.stroke();
+        scopeCtx.fillStyle = '#ff7b29';
+        scopeCtx.fillText(`ExitAt (${seats[sel].exit_at})`, padL + 6, exY + 12);
+        scopeCtx.setLineDash([]);
+      }
+
+      if (history.length < 2) return;
+      const tNow = history[history.length - 1].t;
+      const tMin = tNow - HISTORY_SEC;
+
+      seats.forEach((_, idx) => {
+        scopeCtx.strokeStyle = SEAT_COLORS[idx % SEAT_COLORS.length];
+        scopeCtx.lineWidth = idx === sel ? 2.4 : 1.5;
+        scopeCtx.beginPath();
+        let started = false;
+        for (const pt of history) {
+          if (pt.t < tMin || idx >= pt.seats.length) continue;
+          const x = padL + ((pt.t - tMin) / HISTORY_SEC) * pw;
+          const y = yOf(pt.seats[idx]);
+          if (!started) { scopeCtx.moveTo(x, y); started = true; }
+          else scopeCtx.lineTo(x, y);
+        }
+        scopeCtx.stroke();
+      });
+
+      scopeCtx.fillStyle = '#8fa1bf';
+      for (let s = 0; s <= HISTORY_SEC; s += 2) {
+        const x = padL + ((HISTORY_SEC - s) / HISTORY_SEC) * pw;
+        scopeCtx.fillText(`-${s}s`, x - 10, h - 8);
+      }
+    }
+
+    async function pollLive() {
+      try {
+        const res = await fetch('/halosdr/api/live', {cache: 'no-store'});
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const st = data.status;
+
+        document.getElementById('statusDot').className =
+          'brand-badge' + (st.state === 'streaming' ? '' : ' offline');
+        document.getElementById('adapterSub').textContent =
+          `${st.adapter} · ${st.state.toUpperCase()} · ${st.active_windows} RF Window(s) · Suggested Gain: ${st.suggested_gain_db >= 0 ? '+' : ''}${st.suggested_gain_db} dB`;
+
+        if (!sliderDragging) {
+          gainSlider.value = Math.round(st.gain_db);
+          syncRangeFallback();
+          gainReadout.textContent = `${st.gain_db >= 0 ? '+' : ''}${st.gain_db.toFixed(1)} dB (${st.igi_hex})`;
+        }
+        if (document.activeElement !== antSelect && data.antenna_mode) {
+          antSelect.value = data.antenna_mode;
+        }
+
+        const clipPct = (st.max_clip_ratio * 100);
+        const clipEl = document.getElementById('clipBadge');
+        if (clipPct > 0.2) {
+          clipEl.className = 'clip-pill clipping';
+          clipEl.textContent = `CLIPPING ${clipPct.toFixed(1)}% — Lower Gain!`;
+        } else {
+          clipEl.className = 'clip-pill';
+          clipEl.textContent = `ADC Linear (${clipPct.toFixed(1)}% clip)`;
+        }
+
+        latestSeats = data.seats || [];
+        renderSeats(latestSeats);
+
+        const nowS = performance.now() / 1000;
+        history.push({t: nowS, seats: latestSeats.map(s => s.rssi)});
+        while (history.length > 0 && history[0].t < nowS - HISTORY_SEC - 1) history.shift();
+
+        drawSpectrum(data.spectrum, latestSeats);
+        drawScope(latestSeats);
+      } catch (err) {
+        document.getElementById('statusDot').className = 'brand-badge offline';
+      } finally {
+        setTimeout(pollLive, 80);
+      }
+    }
+
+    syncRangeFallback();
+    pollLive();
+  </script>
+</body>
+</html>

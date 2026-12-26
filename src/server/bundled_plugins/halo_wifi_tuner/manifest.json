@@ -1,0 +1,12 @@
+{
+    "domain": "halo_wifi_tuner",
+    "name": "HaloSDR Single-Card Wi-Fi Tuner",
+    "author": "HaloHazard",
+    "author_uri": "https://github.com/RotorHazard/RotorHazard",
+    "description": "Live RF gain (IGI), dual-antenna combining, and status controls for single-card RTL88x2U Wi-Fi SDR analog lap timing.",
+    "info_uri": "",
+    "license": "GPL-2.0",
+    "license_uri": "https://www.gnu.org/licenses/gpl-2.0.html",
+    "version": "1.0.0",
+    "required_rhapi_version": "1.0"
+}

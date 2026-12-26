@@ -1,0 +1,1020 @@
+{% extends "layout.html" %} {% block title %}{{ __('Advanced Settings') }}{% endblock %} {% block head %}
+<script type="text/javascript" src="./static/Blob.js"></script>
+<script type="text/javascript" src="./static/FileSaver.min.js"></script>
+<script type="text/javascript" src="{{ url_for('static', filename='showdown-1.9.1/showdown.min.js') }}"></script>
+
+<script type="text/javascript" charset="utf-8">
+	var data_dependencies = [
+		'all_languages',
+		'language',{% if nodeModules %}
+		'race_status',{% endif %}
+		{
+			'type': 'config',
+			'value': {
+				'GENERAL': ['SERIAL_PORTS']
+			}
+		}
+	];
+
+	$(document).ready(function () {
+		// after a page refresh caused by this client's serial-port change, show the Serial Ports section
+		var serial_port_scroll_pending = false;
+		if (window.location.hash == '#serial-port-setup') {
+			$('#serial-port-setup').closest('.panel').addClass('open').children('.panel-content').show();
+			serial_port_scroll_pending = true;
+			history.replaceState(null, '', window.location.pathname + window.location.search);
+		}
+
+		// keep the Hardware panel open across a page refresh requested by the server (e.g. serial port opened)
+		var hardware_panel = $('#serial-port-setup').closest('.panel');
+		try {
+			if (sessionStorage.getItem('rh_adv_hardware_open')) {
+				sessionStorage.removeItem('rh_adv_hardware_open');
+				hardware_panel.addClass('open').children('.panel-content').show();
+			}
+		} catch (e) {}
+		socket.on('refresh_page', function () {
+			try {
+				if (hardware_panel.hasClass('open')) {
+					sessionStorage.setItem('rh_adv_hardware_open', '1');
+				}
+			} catch (e) {}
+		});
+
+		socket.on('language', function (msg) {
+			rotorhazard.interface_language = msg.language;
+		});
+
+		// set admin flag
+		rotorhazard.admin = true;
+		rotorhazard.saveData();
+		$('nav li').removeClass('admin-hide');
+
+		socket.on('update_server_messages', function (str) {
+			$('#server_messages').html(str);
+		});
+
+		socket.on('option_update', function (msg) {
+			for (var opt in msg.options) {
+				var value = msg.options[opt];
+				$('.set_option[data-option="' + opt +'"]').val(value);
+			}
+		});
+
+		$(document).on('change', '.set-option', function (event) {
+			var data = {
+				option: $(this).data('option'),
+				value: $(this).val()
+			};
+			socket.emit('set_option', data);
+		});
+
+		socket.on('config_update', function (msg) {
+			for (var section in msg.config) {
+				for (var key in msg.config[section]) {
+					var value = msg.config[section][key];
+
+					if (section == 'GENERAL' && key == 'SERIAL_PORTS') {
+						display_serial_port_ui(value);
+						if (serial_port_relist_pending) {
+							serial_port_relist_pending = false;
+							list_serial_ports();
+						}
+					} else {
+						$('.set_config[data-section="' + section +'"][data-key="' + key +'"]').val(value);
+					}
+				}
+			}
+		});
+
+		$(document).on('change', '.set-config', function (event) {
+			value = $(this).val();
+			if ($(this).data('type') == 'boolean' ) {
+				if (value == 'true') {
+					value = true;
+				} else {
+					value = false;
+				}
+			} else if ($(this).data('type') == 'int' || $(this).attr('type') == 'number') {
+				value = Number(value);
+			} else if ($(this).data('type') == 'int_or_str' && /^\d+$/.test(value)) {
+				value = Number(value);
+			}
+
+			var data = {
+				section: $(this).data('section'),
+				key: $(this).data('key'),
+				value: value
+			};
+			socket.emit('set_config', data);
+		});
+
+		var serial_ports_current = [];
+
+		function display_serial_port_ui(ports) {
+			serial_ports_current = (ports || []).slice();
+			if ($('#serial-port-ui').length) {
+				var serial_ui = $('#serial-port-ui');
+			} else {
+				$('#serial-port-setup').empty();
+				$(document.createElement('h3'))
+					.text(__('Serial Ports'))
+					.appendTo('#serial-port-setup');
+				var serial_ui = $(document.createElement('ol'))
+					.prop('id', 'serial-port-ui')
+					.addClass('form')
+					.appendTo('#serial-port-setup');
+				var list_ui = $('<div id="serial-port-list">').appendTo('#serial-port-setup');
+				var list_controls = $('<div class="control-set">').appendTo(list_ui);
+				$('<button type="button" id="serial-port-list-btn">')
+					.text(__('List Ports'))
+					.appendTo(list_controls);
+				$('<div id="serial-port-list-status" class="screen-reader-text" role="status">').appendTo(list_ui);
+				$('<div id="serial-port-list-result">').appendTo(list_ui);
+			}
+
+			if ($(`#serial-port--new`).length) {
+				$(`#serial-port--new input`).val('');
+			} else {
+				field = $(document.createElement('li'))
+					.prop('id', `serial-port--new`)
+					.appendTo(serial_ui);
+				$(document.createElement('label'))
+					.addClass('label-block')
+					.attr('for', 'serial-port--new-input')
+					.text( __('New Port') )
+					.appendTo(field);
+				$(document.createElement('input'))
+					.prop('type', 'text')
+					.prop('id', 'serial-port--new-input')
+					.addClass('set-serial-config')
+					.appendTo(field);
+			}
+
+			serial_ui.find('li').not('#serial-port--new').addClass('flagged');
+
+			for (var i in ports) {
+				var port = ports[i];
+
+				if ($(`#serial-port--${i}`).length) {
+					var item_el = $(`#serial-port--${i}`)
+						.removeClass('flagged');
+				} else {
+					var item_el = $(document.createElement('li'))
+						.prop('id', `serial-port--${i}`)
+						.appendTo(serial_ui);
+					$(document.createElement('label'))
+						.addClass('label-block')
+						.attr('for', `serial-port--${i}-input`)
+						.text( `${__('Port')} ${parseInt(i)+1}`)
+						.appendTo(item_el);
+					$(document.createElement('input'))
+						.prop('type', 'text')
+						.prop('id', `serial-port--${i}-input`)
+						.addClass('set-serial-config')
+						.appendTo(item_el);
+					$('<button type="button" class="serial-port-remove btn-danger">')
+						.html('&#215;')
+						.appendTo(item_el);
+					$('<div class="serial-port-status">')
+						.prop('id', `serial-port--${i}-status`)
+						.appendTo(item_el);
+					item_el.find('input').attr('aria-describedby', `serial-port--${i}-status`);
+				}
+				item_el.find('input').val(port);
+				item_el.find('.serial-port-remove')
+					.prop('disabled', false)
+					.prop('title', __('Remove') + ' ' + port)
+					.attr('aria-label', __('Remove') + ' ' + port);
+			}
+			serial_ui.find('li.flagged').remove();
+			update_serial_port_status();
+
+			if (serial_port_scroll_pending) {
+				serial_port_scroll_pending = false;
+				document.getElementById('serial-port-setup').scrollIntoView();
+			}
+
+			if (serial_port_focus && serial_port_focus.type == 'remove') {
+				var idx = serial_port_focus.index;
+				serial_port_focus = null;
+				var target = $(`#serial-port--${idx} .serial-port-remove`);
+				if (!target.length) target = $(`#serial-port--${idx - 1} .serial-port-remove`);
+				if (!target.length) target = $('#serial-port--new-input');
+				target.trigger('focus');
+			}
+		};
+
+		$(document).on('change', '.set-serial-config', function (event) {
+			var values = [];
+			var newVal = false;
+			$('.set-serial-config').each(function() {
+				if (newVal === false) {
+					newVal = $(this).val();
+				} else if ($(this).val()) {
+					values.push($(this).val());
+				}
+			});
+			if (newVal && newVal.trim().length > 0) {
+				values.push(newVal.trim());
+			}
+
+			// removing a port whose nodes are connected needs confirmation
+			var removed_connected = serial_ports_current.filter(function (port) {
+				var info = serial_port_status_last ? serial_port_status_last[port] : null;
+				return values.indexOf(port) == -1 && info &&
+					(info.state == 'connected' || info.state == 'not_responding');
+			});
+			if (removed_connected.length) {
+				confirm_serial_port_removal(removed_connected, function () {
+					save_serial_ports(values);
+				});
+			} else {
+				save_serial_ports(values);
+			}
+		});
+
+		function save_serial_ports(values) {
+			// the server refreshes the page if nodes are added or removed; mark the URL so the section is shown again
+			history.replaceState(null, '', window.location.pathname + window.location.search + '#serial-port-setup');
+			var added = values.filter(function (port) { return serial_ports_current.indexOf(port) == -1; });
+			save_serial_ports_config(values, added, function (result) {
+				if ($('#serial-port-list-result table').length) {
+					serial_port_relist_pending = true;  // list again now that the outcome is saved
+				}
+				load_serial_ports_config();
+			});
+			load_serial_ports_config();
+		}
+
+		// asks before removing ports with connected nodes; on cancel the saved port list is shown again
+		function confirm_serial_port_removal(ports, on_confirm) {
+			var nodes = [];
+			ports.forEach(function (port) {
+				nodes = nodes.concat(serial_port_status_last[port].nodes || []);
+			});
+			var text = __('Remove serial port {0}?').replace('{0}', ports.join(', '));
+			if (nodes.length) {
+				text += ' ' + __('Its nodes ({0}) will be removed, and any nodes after them will move up to the freed seats.')
+					.replace('{0}', __('Node') + ' ' + nodes.join(', '));
+			}
+			var confirmed = false;
+			var popup_el = $('<div class="priority-message-interrupt popup">');
+			popup_el.append($('<h2>').text(__('Remove Serial Port')));
+			var content_el = $('<div class="popup-content">').appendTo(popup_el);
+			content_el.append($('<p>').text(text));
+			var buttons_el = $('<p>').appendTo(content_el);
+			$('<button type="button" class="btn-danger">').text(__('Remove')).on('click', function () {
+				confirmed = true;
+				$.magnificPopup.close();
+				on_confirm();
+			}).appendTo(buttons_el);
+			buttons_el.append(' ');
+			$('<button type="button" class="cancel">').text(__('Cancel')).appendTo(buttons_el);
+			$.magnificPopup.open({
+				items: {
+					src: popup_el,
+					type: 'inline',
+				},
+				callbacks: {
+					afterClose: function () {
+						if (!confirmed) {
+							load_serial_ports_config();
+						}
+					}
+				}
+			});
+		}
+
+		function load_serial_ports_config() {
+			socket.emit('load_data', {
+				'load_types': [{
+					'type': 'config',
+					'value': {
+						'GENERAL': ['SERIAL_PORTS']
+					}
+				}]
+			});
+		}
+
+		var serial_port_relist_pending = false;
+		var serial_port_focus = null;
+		var serial_port_list_seq = 0;  // number of the latest port-list request
+
+		// show whether the node(s) on each configured serial port are connected and responding
+		var serial_port_status_last = null;  // latest status reply, used to confirm removal of connected ports
+
+		function update_serial_port_status() {
+			socket.emit('get_serial_port_status', {}, function (msg) {
+				var prev = serial_port_status_last;
+				serial_port_status_last = msg;
+				// refresh a shown port list when the state of a configured port changes
+				if (prev && msg && $('#serial-port-list-result table').length && !$('#serial-port-list-btn').prop('disabled') &&
+						Object.keys(msg).some(function (port) { return prev[port] && prev[port].state != msg[port].state; })) {
+					list_serial_ports(true);
+				}
+				$('#serial-port-ui li').not('#serial-port--new').each(function () {
+					var port = $(this).find('input').val();
+					var info = msg ? msg[port] : null;
+					var state = info ? info.state : 'unknown';
+					var text;
+					if (state == 'connected' || state == 'not_responding') {
+						text = (state == 'connected') ? __('Connected') : __('Not responding');
+						text += ': ' + (info.nodes.length ?
+							__('Node') + ' ' + info.nodes.join(', ') : __('no receiver modules'));
+					} else if (state == 'not_connected') {
+						text = __('Not connected');
+					} else {
+						text = '';
+					}
+					var status_el = $(this).find('.serial-port-status');
+					if (status_el.text() != text) {
+						status_el.text(text);
+					}
+					status_el.attr('class', 'serial-port-status serial-port-status-' + state);
+				});
+			});
+		}
+		setInterval(function () {
+			if (!document.hidden && $('#serial-port-ui').length) {
+				update_serial_port_status();
+			}
+		}, 2000);
+
+		function list_serial_ports(quiet) {
+			var seq = ++serial_port_list_seq;
+			var btn = $('#serial-port-list-btn');
+			var result_el = $('#serial-port-list-result');
+			var focus_label = null;
+			if (quiet) {  // keep the current list shown until the new one arrives
+				var focused = $(document.activeElement);
+				if (focused.closest('#serial-port-list-result').length) {
+					focus_label = focused.attr('aria-label');
+				}
+			} else {
+				btn.prop('disabled', true);
+				result_el.empty().append($('<p>').text(__('Loading...')));
+				$('#serial-port-list-status').text(__('Loading...'));
+			}
+			socket.emit('list_serial_ports', {}, function (msg) {
+				if (seq != serial_port_list_seq) {  // ignore a reply that arrives after a newer request
+					return;
+				}
+				btn.prop('disabled', false);
+				display_serial_port_list(msg);
+				if (focus_label) {  // restore focus to the same control in the new list
+					result_el.find('[aria-label]').filter(function () {
+						return $(this).attr('aria-label') == focus_label;
+					}).first().trigger('focus');
+				}
+				if (serial_port_focus && serial_port_focus.type == 'add') {
+					serial_port_focus = null;
+					btn.trigger('focus');
+				}
+			});
+		}
+
+		function display_serial_port_list(msg) {
+			var result_el = $('#serial-port-list-result').empty();
+			var status_el = $('#serial-port-list-status');
+			if (!msg) {
+				result_el.append($('<p>').text(__('Unable to list serial ports')));
+				status_el.text(__('Unable to list serial ports'));
+				return;
+			}
+
+			var status = [];
+			if (!msg.pyserial) {
+				status.push(__("Library 'pyserial' is not installed"));
+			}
+			if (msg.ports && msg.ports.length) {
+				status.push(__('Serial ports found') + ': ' + msg.ports.length);
+			} else {
+				status.push(__('No serial ports found'));
+			}
+			if (msg.configured_missing && msg.configured_missing.length) {
+				status.push(__('Configured but not found') + ': ' + msg.configured_missing.join(', '));
+			}
+			status_el.text(status.join('. '));
+
+			if (!msg.pyserial) {
+				result_el.append($('<p>').text(__("Library 'pyserial' is not installed")));
+			}
+
+			if (msg.configured_missing && msg.configured_missing.length) {
+				result_el.append($('<p class="serial-port-list-warning">')
+					.text(__('Configured but not found') + ': ' + msg.configured_missing.join(', ')));
+			}
+
+			if (!msg.ports || !msg.ports.length) {
+				result_el.append($('<p>').text(__('No serial ports found')));
+				return;
+			}
+
+			var table = $('<table class="serial-port-list-table">');
+			var header = $('<tr>')
+				.append($('<th>').text(__('Port')))
+				.append($('<th>').text(__('Aliases')))
+				.append($('<th>').text(__('Description')))
+				.appendTo(table);
+			header.append($('<th>').append($('<span class="screen-reader-text">').text(__('Actions'))));
+
+			for (var i in msg.ports) {
+				var port = msg.ports[i];
+				var row = $('<tr>').appendTo(table);
+
+				$('<td>').append($('<code>').text(port.device)).appendTo(row);
+
+				var alias_cell = $('<td>').appendTo(row);
+				for (var a in port.aliases) {
+					$('<div>').append($('<code>').text(port.aliases[a])).appendTo(alias_cell);
+				}
+
+				var desc = [];
+				if (port.description) desc.push(port.description);
+				if (port.serial_number) desc.push('S/N ' + port.serial_number);
+				if (port.vid && port.pid) desc.push('VID:PID ' + port.vid + ':' + port.pid);
+				var desc_cell = $('<td>').appendTo(row);
+				$('<div>').text(desc.join(', ')).appendTo(desc_cell);
+				var details = [];
+				if (port.manufacturer) details.push(port.manufacturer);
+				if (port.hwid) details.push(port.hwid);
+				if (details.length) {
+					desc_cell.addClass('serial-port-details').attr('title', details.join('\n'));
+				}
+
+				var action_cell = $('<td>').appendTo(row);
+				if (port.configured) {
+					action_cell.text(__('Configured'));
+				} else {
+					$('<button type="button" class="serial-port-add">')
+						.text(__('Add'))
+						.attr('title', port.recommended)
+						.attr('aria-label', __('Add') + ' ' + port.recommended)
+						.data('port', port.recommended)
+						.appendTo(action_cell);
+				}
+			}
+
+			$('<div class="table-wrap">').append(table).appendTo(result_el);
+			result_el.append($('<p class="desc">').text(
+				__('Note') + ': ' + __('"Add" uses the most stable name available. On Linux, a "/dev/serial/by-id/..." name is used for adapters with a serial number and follows the adapter to any USB port; otherwise a "/dev/serial/by-path/..." name is used, which stays the same only while the adapter is plugged into the same USB port.')));
+		}
+
+		$(document).on('click', '#serial-port-list-btn', function () {
+			list_serial_ports();
+		});
+
+		$(document).on('click', '.serial-port-remove', function () {
+			if (this === document.activeElement) {
+				serial_port_focus = {
+					type: 'remove',
+					index: parseInt($(this).closest('li').prop('id').replace('serial-port--', ''))
+				};
+			}
+			$(this).prop('disabled', true);
+			$(this).closest('li').find('input').val('').trigger('change');
+		});
+
+		$(document).on('click', '.serial-port-add', function () {
+			serial_port_relist_pending = true;
+			if (this === document.activeElement) {
+				serial_port_focus = {type: 'add'};
+			}
+			$(this).prop('disabled', true);
+			$('#serial-port--new input').val($(this).data('port')).trigger('change');
+		});
+	});
+
+</script>
+{% endblock %} {% block content %}
+<main class="page-advanced-settings">
+
+<div class="panel collapsing">
+	<div class="panel-header">
+		<h2>{{ __('Hardware') }}</h2>
+	</div>
+	<div class="panel-content">
+		<ol class="form">
+			<li>
+				<div class="label-block">
+					<label for="set-i2c-bus">{{ __('I2C Bus') }}</label>
+				</div>
+				<input type="number" id="set-i2c-bus" class="set-config" data-section="HARDWARE" data-key="I2C_BUS" value="{{ getConfig('HARDWARE', 'I2C_BUS') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-force-s32-bpill">{{ __('Force STM32 BPill') }}</label>
+				</div>
+				<select id="set-force-s32-bpill" class="set-config" data-section="GENERAL" data-key="FORCE_S32_BPILL_FLAG" data-type="boolean">
+					<option value="true" {{'selected' if getConfig('GENERAL', 'FORCE_S32_BPILL_FLAG')==true}}>{{ __('True') }}</option>
+					<option value="false" {{'selected' if getConfig('GENERAL', 'FORCE_S32_BPILL_FLAG')==false}}>{{ __('False') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-shutdown-gpio">{{ __('Shutdown Button GPIO Number') }}</label>
+				</div>
+				<input type="number" id="set-shutdown-gpio" class="set-config" data-section="GENERAL" data-key="SHUTDOWN_BUTTON_GPIOPIN" value="{{ getConfig('GENERAL', 'SHUTDOWN_BUTTON_GPIOPIN') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-shutdown-button-delay">{{ __('Shutdown Button Delay (ms)') }}</label>
+				</div>
+				<input type="number" id="set-shutdown-button-delay" class="set-config" data-section="GENERAL" data-key="SHUTDOWN_BUTTON_DELAYMS" value="{{ getConfig('GENERAL', 'SHUTDOWN_BUTTON_DELAYMS') }}" min="-1">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-node-update-url">{{ __('Node Update URL Override') }}</label>
+				</div>
+				<input type="text" id="set-node-update-url" class="set-config" data-section="GENERAL" data-key="DEF_NODE_FWUPDATE_URL" value="{{ getConfig('GENERAL', 'DEF_NODE_FWUPDATE_URL') }}">
+			</li>
+		</ol>
+		<div id="serial-port-setup">
+			{{ __('Loading...') }}
+		</div>
+	</div>
+</div>
+
+{% if nodeModules %}
+<div class="panel collapsing" id="node-modules">
+	<div class="panel-header">
+		<h2>{{ __('Node Modules') }}</h2>
+	</div>
+	<div class="panel-content">
+		{% for module in nodeModules %}
+		<div class="node-module" data-port="{{ module.port }}">
+			<h3>{{ module.type }}: {{ module.port }} ({{ __('Seats') }} {{ module.seats }})</h3>
+			<div class="node-module-content">{{ __('Loading...') }}</div>
+		</div>
+		{% endfor %}
+	</div>
+</div>
+<script type="text/javascript" charset="utf-8">
+	$(document).ready(function () {
+		var node_modules_loaded = false;
+		var node_modules_race_ready = true;  // false while a race is running or not yet saved (no changes allowed)
+
+		// shows the given message (or clears it) in the given module's message area
+		function show_node_module_message(module_el, msg, error_flag) {
+			module_el.find('.node-module-message').text(msg || '').toggleClass('error', !!error_flag);
+		}
+
+		// builds the info list and settings form of the given module from the data read from it
+		function render_node_module(module_el, data) {
+			var content_el = module_el.find('.node-module-content').empty();
+			var info_el = $('<ul class="node-module-info">').appendTo(content_el);
+			$.each(data.info, function (idx, item) {
+				if (item[1] !== null && item[1] !== undefined && item[1] !== '') {
+					info_el.append($('<li>').append($('<strong>').text(item[0] + ': ')).append(document.createTextNode(item[1])));
+				}
+			});
+			var form_el = $('<ol class="form">').appendTo(content_el);
+			$.each(data.settings_spec, function (idx, spec) {
+				var field_id = 'node-module-' + idx + '-' + module_el.index() + '-' + spec.key;
+				var li_el = $('<li>').appendTo(form_el);
+				var label_el = $('<div class="label-block">').appendTo(li_el);
+				label_el.append($('<label>').attr('for', field_id).text(spec.label));
+				if (spec.desc) {
+					label_el.append($('<div class="desc">').text(spec.desc));
+				}
+				var input_el;
+				if (spec.type == 'select') {
+					input_el = $('<select>');
+					$.each(spec.options, function (oidx, opt) {
+						input_el.append($('<option>').val(opt[0]).text(opt[1]));
+					});
+				} else {
+					input_el = $('<input type="number">').attr({min: spec.min, max: spec.max, step: 1});
+				}
+				input_el.attr('id', field_id).addClass('node-module-field').data('key', spec.key);
+				input_el.val(data.settings[spec.key]);
+				li_el.append(input_el);
+			});
+			if (data.settings_spec.length) {
+				content_el.append($('<p>').text(__('Changes are sent to the module at once; use \'Save to Module\' to keep the settings after the module restarts. Note: A change to \'RX Gain\' or \'Level Reported\' moves the seat levels, so EnterAt and ExitAt values for nodes may need adjustments afterward.')));
+				var buttons_el = $('<p>').appendTo(content_el);
+				buttons_el.append($('<button type="button" class="node-module-read">').text(__('Read from Module')));
+				buttons_el.append(' ');
+				buttons_el.append($('<button type="button" class="node-module-save">').text(__('Save to Module')));
+				content_el.append($('<p class="node-module-race-note">').text(
+					__('Module settings cannot be changed while a race is running or not yet saved.')));
+			} else {  // (module with info only)
+				form_el.remove();
+			}
+			content_el.append($('<p class="node-module-message">'));
+			update_node_module_fields(module_el);
+		}
+
+		// enables the settings fields and 'Save to Module' only while no race is active, and the RX gain field
+		//  only for manual gain
+		function update_node_module_fields(module_el) {
+			var fields_el = module_el.find('.node-module-field');
+			fields_el.prop('disabled', !node_modules_race_ready);
+			var mode_el = fields_el.filter(function () { return $(this).data('key') == 'gain_mode'; });
+			if (mode_el.length > 0 && mode_el.val() == 'HARDWARE') {
+				fields_el.filter(function () { return $(this).data('key') == 'gain'; }).prop('disabled', true);
+			}
+			module_el.find('.node-module-save').prop('disabled', !node_modules_race_ready);
+			module_el.find('.node-module-race-note').toggle(!node_modules_race_ready);
+		}
+
+		// updates all modules' fields for a race starting or ending
+		socket.on('race_status', function (msg) {
+			var ready_flag = (msg.race_status == 0);  // (RaceStatus.READY)
+			if (ready_flag != node_modules_race_ready) {
+				node_modules_race_ready = ready_flag;
+				$('#node-modules .node-module').each(function () {
+					update_node_module_fields($(this));
+				});
+			}
+		});
+
+		// reads the info and settings of the given module, then shows the given message (if any)
+		function read_node_module(module_el, done_msg, error_flag) {
+			module_el.find('button').prop('disabled', true);
+			socket.emit('get_node_module', {port: module_el.data('port')}, function (result) {
+				if (result && result.ok) {
+					if (typeof result.race_ready == 'boolean') {
+						node_modules_race_ready = result.race_ready;
+					}
+					render_node_module(module_el, result);
+					show_node_module_message(module_el, done_msg, error_flag);
+				} else {
+					var content_el = module_el.find('.node-module-content').empty();
+					content_el.append($('<p class="node-module-message error">').text(
+						__('Unable to read from module') + ((result && result.error) ? ': ' + result.error : '')));
+					content_el.append($('<p>').append($('<button type="button" class="node-module-read">').text(__('Read from Module'))));
+				}
+			});
+		}
+
+		// returns the error message for a failed 'set_node_module' request
+		function node_module_error_msg(result) {
+			return (result && result.rejected == 'race') ?
+				__('Module settings cannot be changed while a race is running or not yet saved.') :
+				__('Unable to update module') + ': ' + ((result && result.errors) ? result.errors.join('; ') : '');
+		}
+
+		// sends the settings in the given module's form to it (changes take effect at once, not saved on the module);
+		//  a change made while a send is in progress is sent when it finishes
+		function send_node_module_settings(module_el) {
+			if (module_el.data('sending')) {
+				module_el.data('resend', true);
+				return;
+			}
+			var settings = {};
+			var valid_flag = true;
+			module_el.find('.node-module-field').each(function () {
+				var key = $(this).data('key');
+				if (key == 'gain' || key == 'nfft') {
+					settings[key] = parseInt($(this).val());
+					if (isNaN(settings[key]) && !$(this).prop('disabled')) {
+						valid_flag = false;
+					}
+				} else {
+					settings[key] = $(this).val();
+				}
+			});
+			if (!valid_flag) {
+				return;
+			}
+			module_el.data('sending', true);
+			module_el.data('resend', false);
+			show_node_module_message(module_el, __('Updating module') + '...', false);
+			socket.emit('set_node_module', {port: module_el.data('port'), settings: settings, save: false}, function (result) {
+				module_el.data('sending', false);
+				if (result && result.ok) {
+					if (module_el.data('resend')) {
+						send_node_module_settings(module_el);
+					} else {
+						show_node_module_message(module_el, __('Change is in effect; use \'Save to Module\' to keep it after the module restarts'), false);
+					}
+				} else {  // (form shows the module's settings again)
+					read_node_module(module_el, node_module_error_msg(result), true);
+				}
+			});
+		}
+
+		// saves the module's settings in effect on the module (kept after it restarts)
+		function save_node_module(module_el) {
+			module_el.find('button').prop('disabled', true);
+			show_node_module_message(module_el, __('Saving to module') + '...', false);
+			socket.emit('set_node_module', {port: module_el.data('port'), settings: {}, save: true}, function (result) {
+				module_el.find('button').prop('disabled', false);
+				update_node_module_fields(module_el);
+				if (result && result.ok) {
+					show_node_module_message(module_el, __('Settings saved to module'), false);
+				} else {
+					show_node_module_message(module_el, node_module_error_msg(result), true);
+				}
+			});
+		}
+
+		// reads all modules the first time the panel is opened
+		function load_node_modules() {
+			if (!node_modules_loaded) {
+				node_modules_loaded = true;
+				$('#node-modules .node-module').each(function () {
+					read_node_module($(this));
+				});
+			}
+		}
+		$('#node-modules > .panel-header').on('click', load_node_modules);
+		setTimeout(function () {  // (panel opened via '#node-modules' in the page address)
+			if ($('#node-modules').hasClass('open')) {
+				load_node_modules();
+			}
+		}, 0);
+
+		$(document).on('change', '#node-modules .node-module-field', function () {
+			var module_el = $(this).closest('.node-module');
+			update_node_module_fields(module_el);
+			send_node_module_settings(module_el);
+		});
+
+		$(document).on('click', '#node-modules .node-module-read', function () {
+			read_node_module($(this).closest('.node-module'));
+		});
+
+		$(document).on('click', '#node-modules .node-module-save', function () {
+			save_node_module($(this).closest('.node-module'));
+		});
+	});
+</script>
+{% endif %}
+
+<div class="panel collapsing">
+	<div class="panel-header">
+		<h2>{{ __('HTTP Server') }}</h2>
+	</div>
+	<div class="panel-content">
+		<ol class="form">
+			<li>
+				<div class="label-block">
+					<label for="set-http-port">{{ __('HTTP Port') }}</label>
+				</div>
+				<input type="number" id="set-http-port" class="set-config" data-section="GENERAL" data-key="HTTP_PORT" value="{{ getConfig('GENERAL', 'HTTP_PORT') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-cors-hosts">{{ __('CORS Allowed Hosts') }}</label>
+					<div class="desc">{{ __('Set to * to allow external access') }}</div>
+				</div>
+				<input type="text" id="set-cors-hosts" class="set-config" data-section="GENERAL" data-key="CORS_ALLOWED_HOSTS" value="{{ getConfig('GENERAL', 'CORS_ALLOWED_HOSTS') }}">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-admin-socket-auth">{{ __('Admin Socket Auth') }}</label>
+				</div>
+				<select id="set-admin-socket-auth" class="set-config" data-section="GENERAL" data-key="ADMIN_SOCKET_AUTH" data-type="boolean">
+					<option value="true" {{'selected' if getConfig('GENERAL', 'ADMIN_SOCKET_AUTH')==true}}>{{ __('Enabled') }}</option>
+					<option value="false" {{'selected' if getConfig('GENERAL', 'ADMIN_SOCKET_AUTH')==false}}>{{ __('Disabled') }}</option>
+				</select>
+			</li>
+		</ol>
+	</div>
+</div>
+
+<div class="panel collapsing">
+	<div class="panel-header">
+		<h2>{{ __('Logging') }}</h2>
+	</div>
+	<div class="panel-content">
+		<ol class="form">
+			<li>
+				<div class="label-block">
+					<label for="set-log-level-file">{{ __('Logfile Level') }}</label>
+				</div>
+				<select id="set-log-level-file" class="set-config" data-section="LOGGING" data-key="FILELOG_LEVEL">
+					<option value="NONE" {{'selected' if getConfig('LOGGING', 'FILELOG_LEVEL')=='NONE'}}>{{ __('None') }}</option>
+					<option value="ERROR" {{'selected' if getConfig('LOGGING', 'FILELOG_LEVEL')=='ERROR'}}>{{ __('Error') }}</option>
+					<option value="WARNING" {{'selected' if getConfig('LOGGING', 'FILELOG_LEVEL')=='WARNING'}}>{{ __('Warning') }}</option>
+					<option value="INFO" {{'selected' if getConfig('LOGGING', 'FILELOG_LEVEL')=='INFO'}}>{{ __('Info') }}</option>
+					<option value="DEBUG" {{'selected' if getConfig('LOGGING', 'FILELOG_LEVEL')=='DEBUG'}}>{{ __('Debug') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-log-file-retention">{{ __('Logfile Retention (number)') }}</label>
+				</div>
+				<input type="number" id="set-log-file-retention" class="set-config" data-section="LOGGING" data-key="FILELOG_NUM_KEEP" value="{{ getConfig('LOGGING', 'FILELOG_NUM_KEEP') }}" min="-1">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-log-level-console">{{ __('Console Log Level') }}</label>
+				</div>
+				<select id="set-log-level-console" class="set-config" data-section="LOGGING" data-key="CONSOLE_LEVEL">
+					<option value="NONE" {{'selected' if getConfig('LOGGING', 'CONSOLE_LEVEL')=='NONE'}}>{{ __('None') }}</option>
+					<option value="ERROR" {{'selected' if getConfig('LOGGING', 'CONSOLE_LEVEL')=='ERROR'}}>{{ __('Error') }}</option>
+					<option value="WARNING" {{'selected' if getConfig('LOGGING', 'CONSOLE_LEVEL')=='WARNING'}}>{{ __('Warning') }}</option>
+					<option value="INFO" {{'selected' if getConfig('LOGGING', 'CONSOLE_LEVEL')=='INFO'}}>{{ __('Info') }}</option>
+					<option value="DEBUG" {{'selected' if getConfig('LOGGING', 'CONSOLE_LEVEL')=='DEBUG'}}>{{ __('Debug') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-log-console-stream">{{ __('Console Stream') }}</label>
+				</div>
+				<input type="text" id="set-log-console-stream" class="set-config" data-section="LOGGING" data-key="CONSOLE_STREAM" value="{{ getConfig('LOGGING', 'CONSOLE_STREAM') }}">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-log-level-system">{{ __('System Log Level') }}</label>
+				</div>
+				<select id="set-log-level-system" class="set-config" data-section="LOGGING" data-key="SYSLOG_LEVEL">
+					<option value="NONE" {{'selected' if getConfig('LOGGING', 'SYSLOG_LEVEL')=='NONE'}}>{{ __('None') }}</option>
+					<option value="ERROR" {{'selected' if getConfig('LOGGING', 'SYSLOG_LEVEL')=='ERROR'}}>{{ __('Error') }}</option>
+					<option value="WARNING" {{'selected' if getConfig('LOGGING', 'SYSLOG_LEVEL')=='WARNING'}}>{{ __('Warning') }}</option>
+					<option value="INFO" {{'selected' if getConfig('LOGGING', 'SYSLOG_LEVEL')=='INFO'}}>{{ __('Info') }}</option>
+					<option value="DEBUG" {{'selected' if getConfig('LOGGING', 'SYSLOG_LEVEL')=='DEBUG'}}>{{ __('Debug') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-sensor-data-rate">{{ __('Sensor Log Rate') }}</label>
+				</div>
+				<input type="number" id="set-sensor-data-rate" class="set-config" data-section="GENERAL" data-key="LOG_SENSORS_DATA_RATE" value="{{ getConfig('GENERAL', 'LOG_SENSORS_DATA_RATE') }}" min="1">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-event-event-verbosity">{{ __('Event Log Verbosity (debug only)') }}</label>
+				</div>
+				<select id="set-event-event-verbosity" class="set-config" data-section="LOGGING" data-key="EVENTS" data-type="int">
+					<option value="0" {{'selected' if getConfig('LOGGING', 'EVENTS')==0}}>{{ __('None') }}</option>
+					<option value="1" {{'selected' if getConfig('LOGGING', 'EVENTS')==1}}>{{ __('On/Off') }}</option>
+					<option value="2" {{'selected' if getConfig('LOGGING', 'EVENTS')==2}}>{{ __('All') }}</option>
+				</select>
+			</li>
+		</ol>
+	</div>
+</div>
+
+<div class="panel collapsing">
+	<div class="panel-header">
+		<h2>{{ __('LED Hardware') }}</h2>
+	</div>
+	<div class="panel-content">
+		<ol class="form">
+			<li>
+				<div class="label-block">
+					<label for="set-led-count">{{ __('Count') }}</label>
+				</div>
+				<input type="number" id="set-led-count" class="set-config" data-section="LED" data-key="LED_COUNT" value="{{ getConfig('LED', 'LED_COUNT') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-rows">{{ __('Panel Rows') }}</label>
+				</div>
+				<input type="number" id="set-led-rows" class="set-config" data-section="LED" data-key="LED_ROWS" value="{{ getConfig('LED', 'LED_ROWS') }}" min="1">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-panel-rotate">{{ __('Panel Rotation') }}</label>
+				</div>
+				<select id="set-led-panel-rotate" class="set-config" data-section="LED" data-key="PANEL_ROTATE" data-type="int">
+					<option value="0" {{'selected' if getConfig('LED', 'PANEL_ROTATE')==0}}>{{ __('None') }}</option>
+					<option value="1" {{'selected' if getConfig('LED', 'PANEL_ROTATE')==1}}>{{ __('90°') }}</option>
+					<option value="2" {{'selected' if getConfig('LED', 'PANEL_ROTATE')==2}}>{{ __('180°') }}</option>
+					<option value="3" {{'selected' if getConfig('LED', 'PANEL_ROTATE')==3}}>{{ __('270°') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-panel-row-invert">{{ __('Panel Row Ordering') }}</label>
+				</div>
+				<select id="set-led-panel-row-invert" class="set-config" data-section="LED" data-key="INVERTED_PANEL_ROWS" data-type="boolean">
+					<option value="false" {{'selected' if getConfig('LED', 'INVERTED_PANEL_ROWS')==false}}>{{ __('All LTR (non-inverted)') }}</option>
+					<option value="true" {{'selected' if getConfig('LED', 'INVERTED_PANEL_ROWS')==true}}>{{ __('Even Rows RTL (inverted)') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-gpio">{{ __('GPIO Pin') }}</label>
+				</div>
+				<input type="number" id="set-led-gpio" class="set-config" data-section="LED" data-key="LED_GPIO" value="{{ getConfig('LED', 'LED_GPIO') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-frequency">{{ __('Frequency (Hz)') }}</label>
+				</div>
+				<input type="number" id="set-led-frequency" class="set-config" data-section="LED" data-key="LED_FREQ_HZ" value="{{ getConfig('LED', 'LED_FREQ_HZ') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-dma">{{ __('DMA') }}</label>
+				</div>
+				<input type="number" id="set-led-dma" class="set-config" data-section="LED" data-key="LED_DMA" value="{{ getConfig('LED', 'LED_DMA') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-invert">{{ __('Inverted Control Signal') }}</label>
+				</div>
+				<select id="set-led-invert" class="set-config" data-section="LED" data-key="LED_INVERT" data-type="boolean">
+					<option value="true" {{'selected' if getConfig('LED', 'LED_INVERT')==true}}>{{ __('Inverted') }}</option>
+					<option value="false" {{'selected' if getConfig('LED', 'LED_INVERT')==false}}>{{ __('Normal') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-channel">{{ __('Channel') }}</label>
+				</div>
+				<input type="number" id="set-led-channel" class="set-config" data-section="LED" data-key="LED_CHANNEL" value="{{ getConfig('LED', 'LED_CHANNEL') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-strip-type">{{ __('Strip Type') }}</label>
+				</div>
+				<select id="set-led-strip-type" class="set-config" data-section="LED" data-key="LED_STRIP">
+					<option value="BGR" {{'selected' if getConfig('LED', 'LED_STRIP')=='BGR'}}>{{ __('BGR') }}</option>
+					<option value="BRG" {{'selected' if getConfig('LED', 'LED_STRIP')=='BRG'}}>{{ __('BRG') }}</option>
+					<option value="GBR" {{'selected' if getConfig('LED', 'LED_STRIP')=='GBR'}}>{{ __('GBR') }}</option>
+					<option value="GRB" {{'selected' if getConfig('LED', 'LED_STRIP')=='GRB'}}>{{ __('GRB') }}</option>
+					<option value="RBG" {{'selected' if getConfig('LED', 'LED_STRIP')=='RBG'}}>{{ __('RBG') }}</option>
+					<option value="RGB" {{'selected' if getConfig('LED', 'LED_STRIP')=='RGB'}}>{{ __('RGB') }}</option>
+					<option value="RGBW" {{'selected' if getConfig('LED', 'LED_STRIP')=='RGBW'}}>{{ __('RGBW') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-serial-port">{{ __('Serial Controller Port') }}</label>
+				</div>
+				<input type="text" id="set-led-serial-port" class="set-config" data-section="LED" data-key="SERIAL_CTRLR_PORT" value="{{ getConfig('LED', 'SERIAL_CTRLR_PORT') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-led-serial-baud">{{ __('Serial Controller BAUD') }}</label>
+				</div>
+				<input type="number" id="set-led-serial-baud" class="set-config" data-section="LED" data-key="SERIAL_CTRLR_BAUD" value="{{ getConfig('LED', 'SERIAL_CTRLR_BAUD') }}" min="0">
+			</li>
+		</ol>
+	</div>
+</div>
+
+<div class="panel collapsing">
+	<div class="panel-header">
+		<h2>{{ __('Miscellaneous') }}</h2>
+	</div>
+	<div class="panel-content">
+		<ol class="form">
+			<li>
+				<div class="label-block">
+					<label for="set-debug-mode">{{ __('Server Debug Mode') }}</label>
+					<div class="desc">{{ __('Enable developer features (some need restart)') }}</div>
+				</div>
+				<select id="set-debug-mode" class="set-config" data-section="GENERAL" data-key="DEBUG" data-type="boolean">
+					<option value="true" {{'selected' if getConfig('GENERAL', 'DEBUG')==true}}>{{ __('Debug') }}</option>
+					<option value="false" {{'selected' if getConfig('GENERAL', 'DEBUG')==false}}>{{ __('Normal') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-audio-single-tab">{{ __('Audio Playback') }}</label>
+					<div class="desc">{{ __('Which browser tabs play callouts and tones') }}</div>
+				</div>
+				<select id="set-audio-single-tab" class="set-config" data-section="GENERAL" data-key="AUDIO_SINGLE_TAB" data-type="boolean">
+					<option value="true" {{'selected' if getConfig('GENERAL', 'AUDIO_SINGLE_TAB')==true}}>{{ __('Most Recently Viewed Tab') }}</option>
+					<option value="false" {{'selected' if getConfig('GENERAL', 'AUDIO_SINGLE_TAB')==false}}>{{ __('All Tabs') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-backup-retention">{{ __('Database Backup Retention (days)') }}</label>
+				</div>
+				<input type="number" id="set-backup-retention" class="set-config" data-section="GENERAL" data-key="DB_AUTOBKP_NUM_KEEP" value="{{ getConfig('GENERAL', 'DB_AUTOBKP_NUM_KEEP') }}" min="-1">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-sync-delay">{{ __('Sync Lead Time (seconds)') }}</label>
+					<div class="desc">Send time-critical signals in advance to facilitate device synchronization</div>
+				</div>
+				<input type="number" id="set-sync-delay" class="set-config" data-section="GENERAL" data-key="SYNC_LEADTIME_SECS" value="{{ getConfig('GENERAL', 'SYNC_LEADTIME_SECS') }}" min="0.9" max="99.9" step="0.01">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-mock-nodes">{{ __('Mock Nodes (minimum)') }}</label>
+				</div>
+				<input type="number" id="set-mock-nodes" class="set-config" data-section="GENERAL" data-key="MOCK_NODES" value="{{ getConfig('GENERAL', 'MOCK_NODES') }}" min="0">
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-mock-node-behavior">{{ __('Mock Node Signal') }}</label>
+				</div>
+				<select id="set-mock-node-behavior" class="set-config" data-section="GENERAL" data-key="MOCK_NODE_SIGNAL" data-type="int_or_str">
+					{% for signal in mockSignals %}
+					<option value="{{ signal.name }}" {{'selected' if (getConfig('GENERAL', 'MOCK_NODE_SIGNAL') or 0)|string == signal.name}}>{{ __(signal.label) }}{{ ' ' + signal.provider.label_detail if signal.provider.label_detail }}</option>
+					{% endfor %}
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
+					<label for="set-mock-update-interval">{{ __('Mock Node Update Interval (seconds)') }}</label>
+				</div>
+				<input type="number" id="set-mock-update-interval" class="set-config" data-section="GENERAL" data-key="MOCK_UPDATE_INTERVAL" value="{{ getConfig('GENERAL', 'MOCK_UPDATE_INTERVAL') }}" min="0.05" max="5" step="0.05">
+			</li>
+		</ol>
+	</div>
+</div>
+
+</main>
+{% endblock %}

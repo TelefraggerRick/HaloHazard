@@ -1,0 +1,613 @@
+{% extends "layout.html" %} {% block title %}{{ __('Results') }}{% endblock %} {% block head %}
+
+<script src="./static/showdown-1.9.1/showdown.min.js"></script>
+
+{% endblock %} {% block content %}
+<script type="text/javascript" charset="utf-8">
+	var data_dependencies = [
+		'all_languages',
+		'language',
+		'result_data',
+		{
+			'type': 'ui',
+			'value': 'results'
+		},
+	];
+
+	$(document).ready(function () {
+		socket.on('language', function (msg) {
+			if (msg.language) {
+				rotorhazard.interface_language = msg.language;
+			}
+		});
+
+		socket.on('ui', function (msg) {
+			rhui.buildPanels(msg, 'results');
+		});
+
+		// set up markdown converter
+		var event_converter = new showdown.Converter({
+			ghCodeBlocks: true,
+			ghCompatibleHeaderId: true,
+			literalMidWordUnderscores: true,
+			simpleLineBreaks: true,
+			headerLevelStart: 3
+		});
+
+		var class_converter = new showdown.Converter({
+			ghCodeBlocks: true,
+			ghCompatibleHeaderId: true,
+			literalMidWordUnderscores: true,
+			simpleLineBreaks: true,
+			headerLevelStart: 4
+		});
+
+		md_output = event_converter.makeHtml({{ getOption('eventDescription')|tojson }});
+		$('#description').html($(md_output));
+
+		// drop race format name from round header if too narrow to fit it
+		function fit_round_header(el) {
+			var format_el = $(el).children('.race-format');
+			if (!format_el.length || !el.clientWidth)
+				return;
+			format_el.hide();
+			var bare_height = el.offsetHeight;
+			format_el.show();
+			if (el.offsetHeight > bare_height)
+				format_el.hide();
+		}
+
+		function fit_round_headers() {
+			$('.round > .panel-header button').each(function() { fit_round_header(this); });
+		}
+
+		var fit_timer = null;
+		function fit_round_headers_soon(delay) {
+			clearTimeout(fit_timer);
+			fit_timer = setTimeout(fit_round_headers, delay);
+		}
+
+		$(window).on('resize', function() { fit_round_headers_soon(100); });
+
+		// a header is unmeasurable until its panel finishes opening
+		$(document).on('click', '.collapsing .panel-header', function() { fit_round_headers_soon(450); });
+
+		// open panels and scroll position are kept in the history entry, and restored when returning
+		//  with the browser's Back (or Forward) button, e.g. from a marshal page link
+		var pending_view_restore = null;
+		try {
+			history.scrollRestoration = 'manual';  // the content is built after load, so scrolling is restored here
+			var nav_entry = performance.getEntriesByType('navigation')[0];
+			if (nav_entry && nav_entry.type == 'back_forward' && history.state && history.state.results_view) {
+				pending_view_restore = history.state.results_view;
+				Object.assign(rotorhazard.panelstates, pending_view_restore.panels);
+			}
+		} catch (ex) {
+		}
+
+		function save_view_state() {
+			try {
+				var state = Object.assign({}, history.state, {
+					results_view: {panels: rotorhazard.panelstates, scroll: window.scrollY},
+				});
+				history.replaceState(state, '');
+			} catch (ex) {
+			}
+		}
+
+		$(document).on('click', '.collapsing .panel-header', function() { setTimeout(save_view_state, 0); });
+		$(document).on('click', '.marshal-link', save_view_state);
+		$(window).on('pagehide', save_view_state);
+
+		function restore_view_state() {
+			var view = pending_view_restore;
+			if (!view) {
+				return;
+			}
+			pending_view_restore = null;
+			$('.collapsing > .panel-content').stop(true, true);  // skip the opening animations
+			fit_round_headers();
+			window.scrollTo(0, view.scroll || 0);
+		}
+
+		function set_panel_open(panel_el, open) {
+			panel_el.toggleClass('open', open);
+			panel_el.children('.panel-content').stop(true, true).toggle(open);
+			if (panel_el.attr('id')) {
+				rotorhazard.panelstates[panel_el.attr('id')] = open;
+			}
+		}
+
+		// show a race of this page: open its panels, scroll to it and highlight the source laps;
+		//  this adds a history entry, so the Back button returns to the previous view
+		function show_race(race) {
+			var round_el = $('#results .panel[data-heat-id="' + race.heat + '"] .round[data-round="' + race.round + '"]');
+			if (!round_el.length) {
+				return;
+			}
+			var panels = round_el.parents('.panel.collapsing').addBack().get().reverse();  // outermost first
+			panels.forEach(function(el) {  // keep their current state in the view being left
+				if ($(el).attr('id')) {
+					rotorhazard.panelstates[$(el).attr('id')] = $(el).hasClass('open');
+				}
+			});
+			save_view_state();
+
+			panels.forEach(function(el) { set_panel_open($(el), true); });
+			fit_round_headers();
+			var node_el = round_el.find('.node[data-pilot-id="' + race.pilot + '"]');
+			// keep the round header and the pilot's laps clear of the page's sticky header
+			var margin = ($('body > header').outerHeight() || 0) + 8 + 'px';
+			round_el.add(node_el).css('scroll-margin-top', margin);
+			round_el[0].scrollIntoView({block: 'start'});
+			if (node_el.length) {
+				node_el[0].scrollIntoView({block: 'nearest'});
+				var rows = $();
+				for (var lap = race.lap_start; lap && lap <= race.lap_end; lap++) {
+					rows = rows.add(node_el.find('tr.lap_' + lap));
+				}
+				if (!rows.length) {
+					rows = node_el.find('tr.lap_speed_trailing');  // a speed on an unfinished lap
+				}
+				// an element kept hidden while its panel is closed replays its animation when shown, so
+				//  the class is dropped once the highlight ends
+				$('#results .source-highlight').removeClass('source-highlight');
+				void node_el[0].offsetWidth;  // restarts the highlight animation
+				rows.addClass('source-highlight');
+				rows.children('td').last().one('animationend animationcancel', function() {
+					rows.removeClass('source-highlight');
+				});
+			}
+			var header_btn = round_el.find('> .panel-header button')[0];
+			if (header_btn) {
+				header_btn.focus({preventScroll: true});
+			}
+
+			try {
+				history.pushState(history.state, '');
+			} catch (ex) {
+			}
+			save_view_state();
+		}
+
+		$(document).on('click', '.race-link', function(event) {
+			event.preventDefault();
+			show_race($(this).data('race'));
+		});
+
+		// Back or Forward between views of this page
+		$(window).on('popstate', function(event) {
+			var state = event.originalEvent.state;
+			var view = state && state.results_view;
+			if (!view) {
+				return;
+			}
+			for (var id in view.panels) {
+				var panel_el = $('#' + id);
+				if (panel_el.length) {
+					set_panel_open(panel_el, view.panels[id]);
+				}
+			}
+			fit_round_headers();
+			window.scrollTo(0, view.scroll || 0);
+		});
+
+		socket.on('result_data', function (msg) {
+			function lap_speed_text(speed) {
+				if (speed === null || typeof(speed) === 'undefined')
+					return '';
+				return ' (' + speed.toFixed(2) + ')';
+			}
+
+			function lap_speed_span(speed) {
+				if (speed === null || typeof(speed) === 'undefined')
+					return '';
+				return '<span class="from_start">(' + speed.toFixed(2) + ')</span>';
+			}
+
+			// link to a race on the marshal page; lap is the race's crossing index (non-deleted, from 0)
+			function marshal_url(heat_id, round_id, pilot_id, lap, count) {
+				var params = new URLSearchParams({heat: heat_id, round: round_id, pilot: pilot_id});
+				if (lap !== null && typeof(lap) !== 'undefined') {
+					params.set('lap', lap);
+					if (count && count > 1) {
+						params.set('count', count);
+					}
+				}
+				return '/marshal?' + params.toString();
+			}
+
+			// make the given content a link to the marshal page; the marshal page is admin-only,
+			//  so only admins (like its nav entry) get the links
+			function link_to_marshal(content, url, link_class='cell-link marshal-link') {
+				if (rotorhazard.admin && content.length) {
+					content.wrapAll($('<a>').attr('class', link_class).attr('href', url));
+				}
+			}
+
+			// non-deleted crossings of a pilot in a race, with the number of leading crossings that are not laps
+			function find_race_crossings(heat_id, round_id, pilot_id) {
+				var heat = msg.heats[heat_id];
+				if (!heat) {
+					return null;
+				}
+				var race = heat.rounds.find(function(r) { return r.id == round_id; });
+				if (!race) {
+					return null;
+				}
+				var node = race.nodes.find(function(n) { return n.pilot_id == pilot_id; });
+				if (!node) {
+					return null;
+				}
+				var meta = race.leaderboard && race.leaderboard.meta ? race.leaderboard.meta : {};
+				return {
+					crossings: node.laps.filter(function(lap) { return !lap.deleted; }),
+					offset: meta.start_behavior == 1 ? 0 : 1,  // first crossing is a lap with 'first lap' start behavior
+				};
+			}
+
+			// marshal page URL for the laps (as numbered in the lap list) of a leaderboard source, or null;
+			//  a lap after the last crossing (a speed on an unfinished lap) links to the race only
+			function source_marshal_url(source, pilot_id, lap_start, lap_end) {
+				if (!source || !source.heat || !source.round || !lap_start) {
+					return null;
+				}
+				var race = find_race_crossings(source.heat, source.round, pilot_id);
+				if (!race) {
+					return null;
+				}
+				var start = race.offset + lap_start - 1;
+				if (start >= race.crossings.length) {
+					return marshal_url(source.heat, source.round, pilot_id);
+				}
+				return marshal_url(source.heat, source.round, pilot_id, start, lap_end - lap_start + 1);
+			}
+
+			// make the given cell content a link that shows a source race further down this page
+			function link_to_race(content, source, pilot_id, lap_start, lap_end) {
+				if (content.length && source.heat && source.round) {
+					content.wrapAll($('<a class="cell-link race-link" href="#">').data('race', {
+						heat: source.heat, round: source.round, pilot: pilot_id, lap_start: lap_start, lap_end: lap_end,
+					}));
+				}
+			}
+
+			// turn a leaderboard's pilot, fastest, consecutive and speed cells into links, to the marshal
+			//  page for admins and to the race on this page for others; race_heat_id and race_round_id
+			//  are the race the leaderboard belongs to (if any); with source_rows (boards with a source
+			//  column), the source cell shows the race on this page and the pilot cell links like the value;
+			//  with in_page, all links show the race on this page, for admins too
+			function link_leaderboard(lb_el, race_heat_id, race_round_id, source_rows=false, in_page=false) {
+				lb_el.find('tbody tr').each(function() {
+					var row = $(this);
+					var entry = row.data('entry');
+					if (!entry || !entry.pilot_id) {
+						return;
+					}
+
+					if (race_heat_id !== undefined) {
+						link_to_marshal(row.children('td.pilot').contents(), marshal_url(race_heat_id, race_round_id, entry.pilot_id));
+					}
+
+					var fast = entry.fastest_lap_source;
+					var cons = entry.consecutives_source;
+					var speed = entry.top_speed_source;
+					var cells = [
+						['td.fast', fast, fast && fast.lap, fast && fast.lap],
+						['td.consecutive', cons, cons && cons.lap_start, cons && cons.lap_end],
+						['td.speed', speed, speed && speed.lap, speed && speed.lap],
+					];
+					cells.forEach(function(cell) {
+						var td = row.children(cell[0]);
+						var source = cell[1];
+						if (!source || !td.length) {
+							return;
+						}
+						// admins get marshal page links (unless in_page); others get links to the race on this page,
+						//  except for a value from the race the leaderboard belongs to
+						var link_cell;
+						if (rotorhazard.admin && !in_page) {
+							var url = source_marshal_url(source, entry.pilot_id, cell[2], cell[3]);
+							link_cell = function(content) { if (url) link_to_marshal(content, url); };
+						} else if (source.heat != race_heat_id || source.round != race_round_id) {
+							link_cell = function(content) { link_to_race(content, source, entry.pilot_id, cell[2], cell[3]); };
+						} else {
+							link_cell = function(content) {};
+						}
+						link_cell(td.contents());
+						if (source_rows) {
+							link_cell(row.children('td.pilot').contents());
+							link_to_race(row.children('td.source').contents(), source, entry.pilot_id, cell[2], cell[3]);
+						}
+					});
+				});
+				return lb_el;
+			}
+
+			function order_boards(primary) {
+				var boards = ['by_race_time', 'by_fastest_lap', 'by_consecutives']
+				boards.sort(function(x,y){ return x == primary ? -1 : y == primary ? 1 : 0; });
+				return boards;
+			}
+
+			var defaultMeta = new Object;
+			defaultMeta.team_racing_mode = RACING_MODE_INDV;
+			defaultMeta.start_behavior = 0;
+			defaultMeta.consecutives_count = msg.consecutives_count;
+
+			var page = $('#results');
+			page.empty();
+
+			if (!$.isEmptyObject(msg.heats)) {
+				// move unclassified heats to end of list (Assumes Object.keys is ordered by ES6 rules, or as added by server)
+				var class_ordered = Object.keys(msg.heats_by_class)
+				// class_ordered = class_ordered.concat(class_ordered.splice(0, 1));
+
+				for (var class_id in class_ordered) {
+					var race_class = class_ordered[class_id];
+					var valid_heats = false;
+					if (msg.heats_by_class[race_class].length) {
+						for (var class_heat in msg.heats_by_class[race_class]) {
+							if (msg.heats[msg.heats_by_class[race_class][class_heat]]) {
+								valid_heats = true;
+								break;
+							}
+						}
+					}
+
+					if (valid_heats) {
+						var class_panel = $('<div id="class_' + class_id + '" class="panel collapsing">');
+						var class_panel_header = $('<div class="panel-header">');
+						var class_panel_content = $('<div class="panel-content" style="display: none">');
+
+						var current_class = msg.classes[race_class];
+						if (current_class) {
+							if (current_class.name) {
+								class_panel_header.append('<h2><button class="no-style">' + current_class.name + '</button></h2>');
+							} else {
+								class_panel_header.append('<h2><button class="no-style">' + __('Class') + ' ' + current_class.id + '</button></h2>');
+							}
+
+							var class_leaderboard = $('<div id="class_' + class_id + '_leaderboard" class="panel collapsing class-leaderboard open">');
+
+							var class_leaderboard_header = $('<div class="panel-header">');
+							class_leaderboard_header.append('<h3><button class="no-style">' + __('Class Summary') + '</button></h3>');
+							class_leaderboard.append(class_leaderboard_header);
+
+							var class_leaderboard_content = $('<div class="panel-content">');
+
+							if (current_class.ranking) {
+								class_leaderboard.removeClass('open');
+								class_leaderboard_content.hide();
+
+								var class_special = $('<div id="class_' + class_id + '_leaderboard" class="panel collapsing class-leaderboard open">');
+
+								var class_special_header = $('<div class="panel-header">');
+								var class_header_text = __('Class Ranking');
+								if (current_class.ranking?.meta?.method_label) {
+									class_header_text += '&#8212;' + current_class.ranking.meta.method_label;
+								}
+								class_special_header.append('<h3><button class="no-style">' + class_header_text + '</button></h3>');
+								class_special.append(class_special_header);
+
+								var class_special_content = $('<div class="panel-content">');
+
+								class_special_content.append(build_ranking(current_class.ranking))
+
+								class_special.append(class_special_content);
+								class_panel_content.append(class_special);
+							}
+
+							boards = order_boards(current_class.leaderboard.meta.primary_leaderboard);
+
+							for (var i in boards) {
+								if (boards[i] == 'by_race_time') {
+									class_leaderboard_content.append('<h4>' + __('Race Totals') + '</h4>');
+									class_leaderboard_content.append(build_leaderboard(current_class.leaderboard.by_race_time, 'by_race_time', current_class.leaderboard.meta, true));
+								} else if (boards[i] == 'by_fastest_lap') {
+									class_leaderboard_content.append('<h4>' + __('Fastest Laps') + '</h4>');
+									class_leaderboard_content.append(link_leaderboard(build_leaderboard(current_class.leaderboard.by_fastest_lap, 'by_fastest_lap', current_class.leaderboard.meta, true), undefined, undefined, true));
+								} else if (boards[i] == 'by_consecutives') {
+									class_leaderboard_content.append('<h4>' + __('Fastest Consecutive Laps') + '</h4>');
+									class_leaderboard_content.append(link_leaderboard(build_leaderboard(current_class.leaderboard.by_consecutives, 'by_consecutives', current_class.leaderboard.meta, true), undefined, undefined, true));
+								}
+							}
+
+							class_leaderboard.append(class_leaderboard_content);
+							class_panel_content.append(class_leaderboard);
+						} else {
+							if ($.isEmptyObject(msg.classes)) {
+								class_panel_header.append('<h2><button class="no-style">' + __('Heats') + '</button></h2>')
+							} else {
+								class_panel_header.append('<h2><button class="no-style">' + __('Unclassified') + '</button></h2>')
+							}
+						}
+
+						class_panel.append(class_panel_header);
+
+						for (var class_heat in msg.heats_by_class[race_class]) {
+							var heat = msg.heats[msg.heats_by_class[race_class][class_heat]]
+
+							if (heat) {
+								var panel = $('<div id="class_' + class_id + '_heat_' + class_heat + '" class="panel collapsing">').attr('data-heat-id', heat.heat_id);
+
+								var panel_header = $('<div class="panel-header">');
+
+								panel_header.append('<h3><button class="no-style">' + heat.displayname + '</button></h3>');
+								panel.append(panel_header);
+
+								var panel_content = $('<div class="panel-content" style="display: none">');
+
+								// heat leaderboards
+								if (heat.rounds.length > 1) {
+									var heat_summary_panel = $('<div id="class_' + class_id + '_heat_' + class_heat + '_leaderboard" class="panel collapsing open">');
+									heat_summary_panel.append('<div class="panel-header"><h4><button class="no-style">' + __('Heat Summary') + '</button></h4></div>')
+									var heat_summary_panel_content = $('<div class="panel-content">');
+									var heat_leaderboard = $('<div class="leaderboard">');
+									heat_leaderboard.append(link_leaderboard(build_leaderboard(heat.leaderboard[heat.leaderboard.meta.primary_leaderboard], 'heat', heat.leaderboard.meta, true), undefined, undefined, false, true));
+									heat_summary_panel_content.append(heat_leaderboard);
+									heat_summary_panel.append(heat_summary_panel_content);
+									panel_content.append(heat_summary_panel);
+								}
+
+								// rounds
+								for (var round_i in heat.rounds) {
+									var round = heat.rounds[round_i];
+									var round_div = $('<div id="class_' + class_id + '_heat_' + class_heat + '_round_' + round.id + '" class="round panel collapsing open">').attr('data-round', round.id);
+
+									round_div.append('<div class="panel-header"><h4><button class="no-style">' + __('Round') + ' ' + round.id + ' (' + round.start_time_formatted + ')' + (round.format_name ? '<span class="race-format"> - ' + round.format_name + '</span>' : '') + '</button></h4></div>')
+
+									var round_content = $('<div class="panel-content">');
+									// race leaderboards
+									var race_leaderboard = $('<div class="leaderboard">');
+									race_leaderboard.append(link_leaderboard(build_leaderboard(round.leaderboard[round.leaderboard.meta.primary_leaderboard], 'round', round.leaderboard.meta), heat.heat_id, round.id));
+
+									var race_results = $('<div class="race-results">');
+
+									// race laps
+									for (var node_i in round.nodes) {
+										var node = round.nodes[node_i];
+										if (node.callsign !== null) {
+											var node_div = $('<div class="node">').attr('data-pilot-id', node.pilot_id);
+
+											var node_header = $('<h5>' + node.callsign + '</h5>');
+											if (node.pilot_id) {
+												link_to_marshal(node_header.contents(), marshal_url(heat.heat_id, round.id, node.pilot_id), 'header-link marshal-link');
+											}
+											node_div.append(node_header);
+											var crossing_index = 0;
+
+											var table = $('<table class="laps">');
+											var tbody = $('<tbody>');
+
+											if ('start_behavior' in round.leaderboard.meta && round.leaderboard.meta.start_behavior == 1) {
+												var lap_index = 1;
+											} else {
+												var lap_index = 0;
+											}
+											// a lap's speed is measured after its crossing, so it is shown on the next lap
+											var prev_speed = null;
+											for (var lap_i in node.laps) {
+												var lap = node.laps[lap_i];
+												if (!lap.deleted) {
+													if (lap_index) {
+														if ('start_behavior' in round.leaderboard.meta && round.leaderboard.meta.start_behavior == 2) {
+															var timestamp = formatTimeMillis(lap.lap_time_stamp - node.laps[0].lap_time_stamp, {{ getOption('timeFormat')|tojson }}) + ' / ' + formatTimeMillis(lap.lap_time_stamp, {{ getConfig('UI', 'timeFormat')|tojson }})
+														} else {
+															var timestamp = formatTimeMillis(lap.lap_time_stamp, {{ getConfig('UI', 'timeFormat')|tojson }})
+														}
+														var lap_row = $('<tr class="lap_' + lap_index + '"><td>' + lap_index + '</td><td><span class="from_start">' + timestamp + lap_speed_text(prev_speed) + '</span>' + formatTimeMillis(lap.lap_time, {{ getConfig('UI', 'timeFormat')|tojson }}) + '</td></tr>');
+													} else {
+														var lap_row = $('<tr class="lap_0"><td>0</td><td>' + lap_speed_span(prev_speed) + formatTimeMillis(lap.lap_time, {{ getConfig('UI', 'timeFormat')|tojson }}) + '</td></tr>');
+													}
+													if (node.pilot_id) {
+														link_to_marshal(lap_row.children('td').last().contents().last(), marshal_url(heat.heat_id, round.id, node.pilot_id, crossing_index));  // the lap time
+													}
+													crossing_index++;
+													prev_speed = lap.speed;
+													tbody.append(lap_row);
+													lap_index++;
+												}
+											}
+											// speed measured on an unfinished lap after the last crossing
+											if (prev_speed !== null && typeof(prev_speed) !== 'undefined') {
+												tbody.append('<tr class="lap_speed_trailing"><td></td><td>' + lap_speed_span(prev_speed) + '</td></tr>')
+											}
+
+											table.append(tbody);
+											node_div.append(table);
+											race_results.append(node_div);
+										}
+									}
+
+									round_content.append(race_leaderboard);
+									round_content.append(race_results);
+									round_div.append(round_content);
+									panel_content.append(round_div);
+								}
+								panel.append(panel_content);
+
+								class_panel_content.append(panel);
+							}
+						}
+						class_panel.append(class_panel_content);
+						page.append(class_panel);
+					}
+				}
+
+				// event leaderboard
+				var panel = $('<div id="event_leaderboard" class="panel collapsing">');
+
+				var panel_header = $('<div class="panel-header">');
+				panel_header.append('<h2><button class="no-style">' + __('Event Totals') + '</button></h2>');
+				panel.append(panel_header);
+
+				// event leaderboards
+				var panel_content = $('<div class="panel-content" style="display: none">');
+				var event_leaderboard = $('<div class="event-leaderboards">');
+				event_leaderboard.append('<h3>' + __('Race Totals') + '</h3>');
+				event_leaderboard.append(build_leaderboard(msg.event_leaderboard.by_race_time, 'by_race_time', msg.event_leaderboard.meta, true, true));
+				event_leaderboard.append('<h3>' + __('Fastest Laps') + '</h3>');
+				event_leaderboard.append(link_leaderboard(build_leaderboard(msg.event_leaderboard.by_fastest_lap, 'by_fastest_lap', msg.event_leaderboard.meta), undefined, undefined, true, true));
+				event_leaderboard.append('<h3>' + __('Fastest Consecutive Laps') + '</h3>');
+				event_leaderboard.append(link_leaderboard(build_leaderboard(msg.event_leaderboard.by_consecutives, 'by_consecutives', msg.event_leaderboard.meta), undefined, undefined, true, true));
+				if (msg.event_leaderboard.meta.speed_data) {
+					var speed_board = sort_by_top_speed(msg.event_leaderboard.by_race_time);
+					if (speed_board.length) {
+						event_leaderboard.append('<h3>' + __('Fastest Speeds') + '</h3>');
+						event_leaderboard.append(link_leaderboard(build_leaderboard(speed_board, 'by_fastest_speed', msg.event_leaderboard.meta), undefined, undefined, true, true));
+					}
+				}
+				panel_content.append(event_leaderboard);
+				panel.append(panel_content);
+
+				page.append(panel)
+
+				// load panel state
+				for (var panel in rotorhazard.panelstates) {
+					var panel_obj = $('#' + panel);
+					var panelstate = rotorhazard.panelstates[panel];
+
+					if (panelstate) {
+						panel_obj.addClass('open');
+						panel_obj.children('.panel-content').stop().slideDown();
+					} else {
+						panel_obj.removeClass('open');
+						panel_obj.children('.panel-content').stop().slideUp();
+					}
+				}
+
+				fit_round_headers_soon(450);
+				restore_view_state();
+			} else {
+				page.append('<p>' + __('There is no saved race data available to view.') + '</p>');
+			}
+		});
+
+		$(document).on("click", '.clean-cache', function (event) {
+			socket.emit('clean_cache');
+		});
+	});
+</script>
+<main class="page-rounds">
+
+<div data-order="100" id="section-event">
+	<h1>{{ __('Results') }}: {{ getOption('eventName') }}</h1>
+	<div id="description">
+		<p class="form-note">{{ __('Loading...') }}</p>
+	</div>
+</div>
+
+<div data-order="200" id="results">
+	<p>{{ __('Loading...') }}</p>
+</div>
+
+<!-- Custom UI -->
+<div id="custom-ui"></div>
+
+{% if Debug %}
+<p><button class="debug button-like clean-cache unprinted">{{ __('Clean Cache') }}</button></p>
+{% endif %}
+
+</main>
+{% endblock %}
