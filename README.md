@@ -31,7 +31,8 @@ drones, and a real Bluetooth connection (the desktop app was tested over USB).
 
 Support for a USB Wi-Fi adapter (RTL8812BU / RTL8822BU, such as the TP-Link Archer T4U v3)
 plugged into the laptop with a long cable, as an alternative to the phone. An earlier version
-of HaloHazard, built on RotorHazard, worked that way.
+of HaloHazard, built on RotorHazard, was made for that and is kept on the `wifi-dongle`
+branch. Its receiver code is under GPL-2.0.
 
 Lap detection follows the enter and exit levels used by
 [RotorHazard](https://github.com/RotorHazard/RotorHazard). This project is not affiliated
