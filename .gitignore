@@ -1,0 +1,7 @@
+__pycache__/
+desktop/build/
+phoneapp/build/
+*.idsig
+
+# signs the Android app, keep it private
+*.keystore

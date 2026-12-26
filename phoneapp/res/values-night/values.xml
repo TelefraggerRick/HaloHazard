@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page">#0C0F12</color>
+    <color name="track">#20262D</color>
+    <color name="key">#3D4650</color>
+    <color name="ink">#F3F5F7</color>
+    <color name="soft">#AAB4BE</color>
+    <color name="faint">#6C7782</color>
+    <color name="go">#3CCB7A</color>
+    <color name="on_go">#07150D</color>
+    <style name="App" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>
