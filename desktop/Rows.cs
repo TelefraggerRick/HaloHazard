@@ -1,4 +1,4 @@
-// Data from the phone, colours, and the pilot rows.
+// Data from the timer, colours, and the pilot rows.
 using System;
 using System.Collections.Generic;
 using System.Globalization;

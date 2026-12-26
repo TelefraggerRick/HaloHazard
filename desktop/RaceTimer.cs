@@ -1,5 +1,6 @@
-// Race Timer for Windows: shows the phone's race live and controls it over Bluetooth.
-//     RaceTimer.exe                      choose a paired phone
+// Race Timer for Windows: times a race with a USB Wi-Fi adapter, or shows the phone's race live and controls it over Bluetooth.
+//     RaceTimer.exe                      choose the adapter or a paired phone
+//     RaceTimer.exe --demo               made-up drones, no receiver needed
 //     RaceTimer.exe --cable 127.0.0.1:9000   the same over USB, after: adb forward tcp:9000 localabstract:racetimer
 using System;
 using System.Collections.Generic;
@@ -21,7 +22,7 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Race Timer")]
 [assembly: AssemblyProduct("Race Timer")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 /// <summary>Small building blocks in the phone app's style.</summary>
 static class Ui {
@@ -119,7 +120,7 @@ sealed class PilotSheet : Sheet {
 
 sealed class MeasureSheet : Sheet {
     public MeasureSheet(Main main, int channel, string who) : base(main, "Set trigger for " + who, 440) {
-        var t = Ui.Text("Power the drone on R" + channel + ". Hold it over the phone at gate height, then choose Measure and keep it there for 5 seconds.", 15, Look.Ink); AutomationProperties.SetLiveSetting(t, AutomationLiveSetting.Polite); Body.Children.Add(t);
+        var t = Ui.Text("Power the drone on R" + channel + ". Hold it over the " + (main.Usb ? "adapter" : "phone") + " at gate height, then choose Measure and keep it there for 5 seconds.", 15, Look.Ink); AutomationProperties.SetLiveSetting(t, AutomationLiveSetting.Polite); Body.Children.Add(t);
         bool running = false; int before = 0; Button go = null, cancel = null; Action<Snap> watch = null;
         watch = s => {
             if (!running) return;
@@ -139,12 +140,12 @@ sealed class SettingsSheet : Sheet {
     public SettingsSheet(Main main) : base(main, "Settings", 480) {
         Snap s = main.Now; bool free = !s.Racing; double lap = s.MinLap, spill = s.Shadow; string gain = s.Gain;
         Body.Children.Add(Ui.At(Ui.Label("This laptop"), 0, 0, 0, 2)); var sound = Ui.Check("Read lap times aloud and sound the countdown", main.Sound); Body.Children.Add(sound);
-        Body.Children.Add(Ui.At(Ui.Label("The phone"), 0, 14, 0, 2)); var voice = Ui.Check("Read lap times aloud", s.Voice); var count = Ui.Check("5 second countdown", s.Countdown); Body.Children.Add(voice); Body.Children.Add(count);
+        Body.Children.Add(Ui.At(Ui.Label(main.Usb ? "Race" : "The phone"), 0, 14, 0, 2)); var voice = Ui.Check("Read lap times aloud", s.Voice); var count = Ui.Check("5 second countdown", s.Countdown); if (!main.Usb) Body.Children.Add(voice); Body.Children.Add(count);
         Body.Children.Add(Ui.Label("Shortest lap")); Body.Children.Add(Ui.Stepper("Shortest lap", lap, 1, 60, v => v + " s", v => lap = v));
         Body.Children.Add(Ui.Label("Receiver gain")); var g = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 }; var keys = new Dictionary<string, Button>(); Action paint = null;
         foreach (var k in new[] { new[] { "LOW", "Low" }, new[] { "MID", "Medium" }, new[] { "HIGH", "High" } }) { string id = k[0]; var b = keys[id] = Ui.Key(k[1], () => { gain = id; paint(); }); b.IsEnabled = free; g.Children.Add(b); }
         paint = () => { foreach (var k in keys) { bool on = k.Key == gain; k.Value.Background = on ? Look.Ink : Look.Key; k.Value.Foreground = on ? Look.Page : Look.Ink; AutomationProperties.SetItemStatus(k.Value, on ? "Selected" : ""); } }; paint(); Body.Children.Add(g);
-        Body.Children.Add(Ui.Help("Low suits a phone lying under the gate. Raise it if drones pass far away. Set the triggers again after a change."));
+        Body.Children.Add(Ui.Help("Low suits a " + (main.Usb ? "receiver" : "phone") + " lying under the gate. Raise it if drones pass far away. Set the triggers again after a change."));
         Body.Children.Add(Ui.At(Ui.Label("Ignore spill weaker than the loudest drone by"), 0, 6, 0, 6)); Body.Children.Add(Ui.Stepper("Spill", spill, 5, 40, v => v + " dB", v => spill = v));
         Body.Children.Add(Ui.Help("Lower this if one drone is counted on two channels." + (free ? "" : " Lap settings apply from the next race.")));
         if (free && s.Listening) { var off = Ui.Key("Turn receiver off", () => { Close(); main.Do("receiver_off", null, main.Oops); }); Body.Children.Add(off); }
@@ -157,10 +158,10 @@ sealed class SettingsSheet : Sheet {
 
 sealed class RacesSheet : Sheet {
     public RacesSheet(Main main) : base(main, "Races", 520) {
-        var wait = Ui.Text("Reading races from the phone", 15, Look.Soft); Body.Children.Add(wait); Foot(Ui.Flat("Close", Close), false).IsDefault = true;
+        var wait = Ui.Text(main.Usb ? "Reading races" : "Reading races from the phone", 15, Look.Soft); Body.Children.Add(wait); Foot(Ui.Flat("Close", Close), false).IsDefault = true;
         main.Ask("races", null, (e, data) => {
             if (e != null) { wait.Text = e; return; }
-            var all = (object[])data; if (all.Length == 0) { wait.Text = "No races yet. Every race with at least one crossing is saved on the phone."; return; }
+            var all = (object[])data; if (all.Length == 0) { wait.Text = "No races yet. Every race with at least one crossing is saved on " + (main.Usb ? "this laptop." : "the phone."); return; }
             Body.Children.Clear();
             foreach (Dictionary<string, object> r in all) {
                 string id = (string)r["race"]; DateTime when = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(Convert.ToDouble(r["started"])).ToLocalTime(); int pilots = Convert.ToInt32(r["pilots"]), laps = Convert.ToInt32(r["laps"]);
@@ -180,8 +181,8 @@ sealed class RacesSheet : Sheet {
 
 sealed class Main : Window {
     public Snap Now; public event Action<Snap> Seen; public bool Sound = true;
-    readonly string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RaceTimer", "settings.txt"); ulong last; string lastName = "";
-    Link link; bool live; string phone = "";
+    readonly string file = Path.Combine(AdapterLink.Folder, "settings.txt"); ulong last; string lastName = "";
+    Link link; bool live, lastUsb; string phone = ""; double demo = -1; public bool Usb;
     readonly Grid race = new Grid(); readonly ScrollViewer pick = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; readonly StackPanel picks = new StackPanel { MaxWidth = 560, Margin = new Thickness(24, 48, 24, 24) };
     readonly TextBlock status = Ui.Text("", 14, Look.Soft), clock, title = Ui.Text("", 22, Look.Ink), text = Ui.Text("", 15, Look.Soft); readonly Button go, fix, add, races, settings, change;
     readonly StackPanel problem = new StackPanel { Margin = new Thickness(8, 4, 8, 20) }, rows = new StackPanel(); readonly ScrollViewer scroll; readonly Headings heads = new Headings();
@@ -191,7 +192,7 @@ sealed class Main : Window {
         Title = "Race Timer"; Width = 1160; Height = 760; MinWidth = 720; MinHeight = 480; Background = Look.Page; FontFamily = Look.Body.FontFamily; WindowStartupLocation = WindowStartupLocation.CenterScreen; Ui.DarkTitle(this);
         clock = new TextBlock { Text = "0:00.0", FontFamily = Look.Digits.FontFamily, FontWeight = FontWeights.Bold, FontStretch = FontStretches.Condensed, FontSize = 104, Foreground = Look.Faint, Margin = new Thickness(8, -8, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var head = new DockPanel(); var nav = new StackPanel { Orientation = Orientation.Horizontal }; DockPanel.SetDock(nav, Dock.Right); head.Children.Add(nav); status.VerticalAlignment = VerticalAlignment.Center; status.Margin = new Thickness(8, 0, 0, 0); head.Children.Add(status);
-        nav.Children.Add(races = Ui.Flat("Races", () => new RacesSheet(this).ShowDialog())); nav.Children.Add(settings = Ui.Flat("Settings", () => { if (Now != null) new SettingsSheet(this).ShowDialog(); })); nav.Children.Add(change = Ui.Flat("Change phone", Choose));
+        nav.Children.Add(races = Ui.Flat("Races", () => new RacesSheet(this).ShowDialog())); nav.Children.Add(settings = Ui.Flat("Settings", () => { if (Now != null) new SettingsSheet(this).ShowDialog(); })); nav.Children.Add(change = Ui.Flat("Change receiver", () => { if (Usb && Now != null && Now.Racing) Sheet.Ask(this, "Stop the race?", "This laptop is timing it. The laps so far are saved.", "Stop race", Choose); else Choose(); }));
         go = Ui.Button("Start race", Look.Go, Look.OnGo, StartStop); go.Height = 78; go.Width = 260; go.FontSize = 21; go.VerticalAlignment = VerticalAlignment.Center;
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 10) }; DockPanel.SetDock(go, Dock.Right); top.Children.Add(go); top.Children.Add(clock);
         title.FontWeight = FontWeights.SemiBold; text.Margin = new Thickness(0, 6, 0, 12); text.MaxWidth = 640; text.HorizontalAlignment = HorizontalAlignment.Left; fix = Ui.Button("", Look.Ink, Look.Page, () => Do("receiver_on", null, Oops)); fix.HorizontalAlignment = HorizontalAlignment.Left; problem.Children.Add(title); problem.Children.Add(text); problem.Children.Add(fix);
@@ -200,48 +201,61 @@ sealed class Main : Window {
         for (int i = 0; i < parts.Length; i++) { race.RowDefinitions.Add(new RowDefinition { Height = i == 4 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto }); Grid.SetRow(parts[i], i); race.Children.Add(parts[i]); }
         pick.Content = picks; var all = new Grid(); all.Children.Add(race); all.Children.Add(pick); Content = all; AutomationProperties.SetLiveSetting(title, AutomationLiveSetting.Polite);
         Load(); var frame = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) }; frame.Tick += (o, e) => Frame(); frame.Start();
+        bool sure = false; Closing += (o, e) => {
+            if (sure || !Usb || Now == null || !Now.Racing) return; e.Cancel = true;
+            Dispatcher.BeginInvoke(new Action(() => Sheet.Ask(this, "Stop the race?", "This laptop is timing it. The laps so far are saved.", "Stop and close", () => { sure = true; Close(); })));
+        };
         Closed += (o, e) => { if (link != null) link.Stop(); if (speech != null) speech.Dispose(); };
-        int k = Array.IndexOf(args, "--cable");
-        if (k >= 0 && k + 1 < args.Length) { string[] w = args[k + 1].Split(':'); Open(Link.ToCable(w[0], int.Parse(w[1]), Post), "USB cable"); }
-        else if (last != 0 && Bluetooth.Present()) Open(Link.ToPhone(last, Post), lastName); else Choose();
+        int k = Array.IndexOf(args, "--cable"), m = Array.IndexOf(args, "--demo");
+        if (m >= 0) { demo = 0; if (m + 1 < args.Length) double.TryParse(args[m + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out demo); }
+        if (k >= 0 && k + 1 < args.Length) { string[] w = args[k + 1].Split(':'); Open(PhoneLink.ToCable(w[0], int.Parse(w[1]), Post), "USB cable"); }
+        else if (demo >= 0 || lastUsb) OpenUsb();
+        else if (last != 0 && Bluetooth.Present()) Open(PhoneLink.ToPhone(last, Post), lastName); else Choose();
     }
 
     void Post(Action a) { Dispatcher.BeginInvoke(a); }
     public void Do(string what, Dictionary<string, object> with, Action<string> then) { Ask(what, with, (e, d) => then(e)); }
-    public void Ask(string what, Dictionary<string, object> with, Link.Answer then) { if (link == null) then("Not connected to the phone.", null); else link.Send(what, with, then); }
+    public void Ask(string what, Dictionary<string, object> with, Link.Answer then) { if (link == null) then("No receiver is connected.", null); else link.Send(what, with, then); }
     public void Oops(string error) { if (error != null) Sheet.Note(this, "That didn't work", error); }
 
     // ---- remembered between runs ----
 
     void Load() {
         try { foreach (string l in File.ReadAllLines(file)) { int i = l.IndexOf('='); if (i < 0) continue; string v = l.Substring(i + 1);
-            if (l.StartsWith("phone=")) ulong.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out last); else if (l.StartsWith("name=")) lastName = v; else if (l.StartsWith("sound=")) Sound = v != "off"; } }
+            if (l.StartsWith("phone=")) ulong.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out last); else if (l.StartsWith("name=")) lastName = v; else if (l.StartsWith("sound=")) Sound = v != "off"; else if (l.StartsWith("source=")) lastUsb = v == "usb"; } }
         catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
     public void Keep() {
-        try { Directory.CreateDirectory(Path.GetDirectoryName(file)); File.WriteAllLines(file, new[] { "phone=" + last.ToString("X"), "name=" + lastName, "sound=" + (Sound ? "on" : "off") }); }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(file)); File.WriteAllLines(file, new[] { "phone=" + last.ToString("X"), "name=" + lastName, "sound=" + (Sound ? "on" : "off"), "source=" + (lastUsb ? "usb" : "phone") }); }
         catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    // ---- choosing a phone ----
+    // ---- choosing a receiver ----
+
+    void OpenUsb() { Open(new AdapterLink(() => demo >= 0 ? (Source)new Demo(demo) : new UsbAdapter(), Post), demo >= 0 ? "made-up drones" : "USB adapter"); }
 
     void Choose() {
         if (link != null) { link.Stop(); link = null; } live = false; Now = null; rows.Children.Clear(); race.Visibility = Visibility.Collapsed; pick.Visibility = Visibility.Visible; picks.Children.Clear();
-        var h = Ui.Text("Connect to the phone", 28, Look.Ink); h.FontWeight = FontWeights.SemiBold; picks.Children.Add(h); bool radio = Bluetooth.Present(); var found = radio ? Bluetooth.Paired() : new List<Bluetooth.Device>();
-        picks.Children.Add(Ui.At(Ui.Text(!radio ? "Bluetooth is off, or this computer doesn't have it. Switch it on and look again." : found.Count == 0 ? "No Bluetooth devices are paired with this laptop yet." : "Choose the phone that runs Race Timer.", 16, Look.Soft), 0, 8, 0, 18));
-        foreach (var f in found) { var d = f; var b = Ui.Key(d.Name, () => { last = d.Address; lastName = d.Name; Keep(); Open(Link.ToPhone(d.Address, Post), d.Name); }); b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Height = 56; b.FontSize = 17; b.Margin = new Thickness(0, 0, 0, 6); picks.Children.Add(b); }
+        var h = Ui.Text("Choose the receiver at the gate", 28, Look.Ink); h.FontWeight = FontWeights.SemiBold; picks.Children.Add(h);
+        string why, usb = UsbAdapter.Find(out why); picks.Children.Add(Ui.At(Ui.Label("USB adapter"), 0, 22, 0, 4)); picks.Children.Add(Ui.At(Ui.Text(usb != null ? "Plugged into this laptop, with a cable long enough to lie at the gate." : why, 15, Look.Soft), 0, 0, 0, 10));
+        if (usb != null) { var u = Pick(usb, () => { lastUsb = true; Keep(); OpenUsb(); }); picks.Children.Add(u); }
+        picks.Children.Add(Ui.At(Ui.Label("Phone, over Bluetooth"), 0, 22, 0, 4)); bool radio = Bluetooth.Present(); var found = radio ? Bluetooth.Paired() : new List<Bluetooth.Device>();
+        picks.Children.Add(Ui.At(Ui.Text(!radio ? "Bluetooth is off, or this computer doesn't have it. Switch it on and look again." : found.Count == 0 ? "No Bluetooth devices are paired with this laptop yet." : "Choose the phone that runs Race Timer.", 15, Look.Soft), 0, 0, 0, 10));
+        foreach (var f in found) { var d = f; picks.Children.Add(Pick(d.Name, () => { last = d.Address; lastName = d.Name; lastUsb = false; Keep(); Open(PhoneLink.ToPhone(d.Address, Post), d.Name); })); }
         if (radio) { picks.Children.Add(Ui.Label("First time")); picks.Children.Add(Ui.At(Ui.Text("1. On the phone, open Race Timer, then Settings, Laptop control, and switch it on.\n2. Tap Open Bluetooth there, and stay on that screen.\n3. On this laptop, open Bluetooth settings, add the phone and accept the pairing on both.\n4. Come back here and look again.", 15, Look.Soft), 0, 0, 0, 16)); }
         var line = new StackPanel { Orientation = Orientation.Horizontal }; line.Children.Add(Ui.Key("Open Bluetooth settings", () => { try { Process.Start("ms-settings:bluetooth"); } catch (System.ComponentModel.Win32Exception) { } })); line.Children.Add(Ui.At(Ui.Flat("Look again", Choose), 8, 0, 0, 0)); picks.Children.Add(line);
     }
 
+    static Button Pick(string name, Action open) { var b = Ui.Key(name, open); b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Height = 56; b.FontSize = 17; b.Margin = new Thickness(0, 0, 0, 6); return b; }
+
     void Open(Link l, string name) {
-        if (link != null) link.Stop(); link = l; phone = name; live = false; Now = null; heard.Clear(); heardRace = -1; raceWas = ""; pick.Visibility = Visibility.Collapsed; race.Visibility = Visibility.Visible;
+        if (link != null) link.Stop(); link = l; phone = name; Usb = l is AdapterLink; live = false; Now = null; heard.Clear(); heardRace = -1; raceWas = ""; pick.Visibility = Visibility.Collapsed; race.Visibility = Visibility.Visible;
         l.Changed += (s, why) => {
             if (l != link) return; live = s == Link.Stage.Connected;
             if (s != Link.Stage.Connected) { title.Text = s == Link.Stage.Lost ? "Trying to reach the phone" : "Connecting to " + name; text.Text = s == Link.Stage.Lost ? why + (Now != null && Now.Racing ? " The race keeps running on the phone." : "") : "This can take a few seconds."; fix.Visibility = Visibility.Collapsed; }
             Refresh();
         };
-        l.State += o => { if (l == link && live) Take(new Snap(o)); }; title.Text = "Connecting to " + name; text.Text = "This can take a few seconds."; fix.Visibility = Visibility.Collapsed; Refresh(); l.Start();
+        l.Trouble += w => { if (l == link) Oops(w); }; l.State += o => { if (l == link && live) Take(new Snap(o)); }; title.Text = "Connecting to " + name; text.Text = "This can take a few seconds."; fix.Visibility = Visibility.Collapsed; Refresh(); l.Start();
     }
 
     // ---- the race ----
@@ -252,7 +266,7 @@ sealed class Main : Window {
     }
 
     void Take(Snap s) {
-        bool first = Now == null; Now = s;
+        bool first = Now == null, was = !first && Now.Listening; Now = s; if (Sound && Usb && was && !s.Listening && s.Race == "RUNNING") Say("Receiver lost. Check the adapter.");
         double mine = offset + since.ElapsedMilliseconds; if (s.Race != raceWas || Math.Abs(mine - s.Elapsed) > 200) { offset = s.Elapsed; since.Restart(); }
         if (Sound && !first) {
             if (s.Race == "COUNTDOWN" && s.Left <= 3 && s.Left != beeped) Beep(880, 120); else if (s.Race == "RUNNING" && raceWas == "COUNTDOWN") Beep(1320, 600);
@@ -282,8 +296,9 @@ sealed class Main : Window {
         if (ready) {
             string t = null, b = "", f = null;
             switch (s.Receiver) {
-                case "OFF": t = "Turn on the receiver"; b = "The phone listens through its Wi-Fi chip. Its Wi-Fi is off while it listens and comes back when you turn the receiver off."; f = "Turn on receiver"; break;
+                case "OFF": t = "Turn on the receiver"; b = Usb ? "The adapter is free for other programs while the receiver is off." : "The phone listens through its Wi-Fi chip. Its Wi-Fi is off while it listens and comes back when you turn the receiver off."; f = "Turn on receiver"; break;
                 case "STARTING": t = "Starting the receiver"; b = "This takes a few seconds."; break;
+                case "LOST": t = "Waiting for the USB adapter"; b = s.Detail + " Trying again every few seconds." + (s.Race == "RUNNING" ? " The race clock keeps running, but crossings are missed until it is back." : ""); break;
                 case "LOADING": t = "Preparing the Wi-Fi chip"; b = "This takes about 10 seconds."; break;
                 case "RESTORING": t = "Turning the receiver off"; b = "This takes about 10 seconds."; break;
                 case "NO_ROOT": t = "The phone needs root access"; b = "This has to be done on the phone. Open DFRoot and run it again, then tap Try again in Race Timer."; break;
@@ -292,7 +307,7 @@ sealed class Main : Window {
             problem.Visibility = t == null ? Visibility.Collapsed : Visibility.Visible;
             if (t != null) { title.Text = t; text.Text = b; fix.Visibility = f == null ? Visibility.Collapsed : Visibility.Visible; fix.Content = f; }
             if (s.Listening && (DateTime.UtcNow - rateAt).TotalSeconds > 3) { rateAt = DateTime.UtcNow; rateText = s.Rate == 0 ? "" : ", " + Math.Round(s.Rate / 5) * 5 + " checks/s"; }
-            status.Text = "Connected to " + phone + ". " + (s.Clipped ? "Signal too strong. Lower the receiver gain." : s.Listening ? "Listening" + rateText : s.Receiver == "RESTORING" ? "Turning off" : s.Receiver == "LOADING" || s.Receiver == "STARTING" ? "Starting receiver" : "Receiver off");
+            status.Text = (Usb ? char.ToUpper(phone[0]) + phone.Substring(1) : "Connected to " + phone) + ". " + (s.Clipped ? "Signal too strong. Lower the receiver gain." : s.Listening ? "Listening" + rateText : s.Receiver == "LOST" ? "No signal from it" : s.Receiver == "RESTORING" ? "Turning off" : s.Receiver == "LOADING" || s.Receiver == "STARTING" ? "Starting receiver" : "Receiver off");
         } else { problem.Visibility = Visibility.Visible; status.Text = "Not connected"; }
         races.IsEnabled = settings.IsEnabled = ready; bool racing = s != null && s.Racing; go.IsEnabled = ready && (racing || s.Listening); go.Content = s == null ? "Start race" : s.Race == "RUNNING" ? "Stop race" : s.Race == "COUNTDOWN" ? "Cancel" : s.Race == "DONE" ? "Start new race" : "Start race";
         go.Background = racing ? Look.Ink : Look.Go; go.Foreground = racing ? Look.Page : Look.OnGo; int n = s == null ? 0 : s.Pilots.Count; heads.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed; add.Visibility = ready && !racing && n < 8 ? Visibility.Visible : Visibility.Collapsed;

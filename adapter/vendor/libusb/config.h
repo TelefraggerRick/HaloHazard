@@ -1,0 +1,19 @@
+#pragma once
+
+#define DEFAULT_VISIBILITY
+#define ENABLE_LOGGING 1
+#define PRINTF_FORMAT(a, b)
+
+#if defined(_WIN32)
+#define PLATFORM_WINDOWS 1
+#else
+#define PLATFORM_POSIX 1
+#define HAVE_CLOCK_GETTIME 1
+#define HAVE_NFDS_T 1
+#define HAVE_PIPE2 1
+#define HAVE_PTHREAD_CONDATTR_SETCLOCK 1
+#define HAVE_PTHREAD_SETNAME_NP 1
+#define HAVE_SIGNAL_H 1
+#define HAVE_STRING_H 1
+#define HAVE_SYS_TIME_H 1
+#endif

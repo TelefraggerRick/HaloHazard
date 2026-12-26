@@ -1,4 +1,4 @@
-// The link to the phone: Bluetooth serial (RFCOMM) with one JSON object a line. See phoneapp/src/fpv/racetimer/Remote.java.
+// What the window talks to, and the link to the phone: Bluetooth serial (RFCOMM) with one JSON object a line. See phoneapp/src/fpv/racetimer/Remote.java.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -66,22 +66,35 @@ static class Bluetooth {
     }
 }
 
-sealed class Link {
+/// <summary>A timer the window shows and controls: the phone, or an adapter on this laptop (Adapter.cs).</summary>
+abstract class Link {
     public enum Stage { Connecting, Connected, Lost }
     public delegate void Answer(string error, object data);
 
     public event Action<Stage, string> Changed;
     public event Action<Dictionary<string, object>> State;
-    readonly Action<Action> post;            // runs on the window's thread
+    public event Action<string> Trouble;
+    protected readonly Action<Action> post;            // runs on the window's thread
+    protected volatile bool stopped;
+    protected Link(Action<Action> post) { this.post = post; }
+    public abstract void Start();
+    public abstract void Stop();
+    public abstract void Send(string what, Dictionary<string, object> with, Answer then);
+    protected void Say(Stage s, string why) { post(() => { if (!stopped && Changed != null) Changed(s, why); }); }
+    protected void Show(Dictionary<string, object> state) { if (State != null) State(state); }
+    protected void Warn(string why) { if (Trouble != null) Trouble(why); }
+}
+
+sealed class PhoneLink : Link {
     readonly Func<Socket> open;
     readonly Dictionary<int, Answer> waiting = new Dictionary<int, Answer>();
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16 << 20 };
-    BlockingCollection<string> outbox; Socket socket; volatile bool stopped; int next;
+    BlockingCollection<string> outbox; Socket socket; int next;
 
-    Link(Action<Action> post, Func<Socket> open) { this.post = post; this.open = open; }
+    PhoneLink(Action<Action> post, Func<Socket> open) : base(post) { this.open = open; }
 
     public static Link ToPhone(ulong address, Action<Action> post) {
-        return new Link(post, () => {
+        return new PhoneLink(post, () => {
             var s = new Socket(Bluetooth.Family, SocketType.Stream, (ProtocolType)3);
             // Ask for encryption. The phone insists on it and on pairing, whatever this side says.
             try { s.SetSocketOption((SocketOptionLevel)3, unchecked((SocketOptionName)0x00000002), 1); } catch (SocketException) { }
@@ -90,13 +103,11 @@ sealed class Link {
         });
     }
     public static Link ToCable(string host, int port, Action<Action> post) {
-        return new Link(post, () => { var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true }; try { s.Connect(host, port); } catch { s.Close(); throw; } return s; });
+        return new PhoneLink(post, () => { var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true }; try { s.Connect(host, port); } catch { s.Close(); throw; } return s; });
     }
 
-    public void Start() { new Thread(Run) { IsBackground = true, Name = "link" }.Start(); }
-    public void Stop() { stopped = true; var s = socket; if (s != null) s.Close(); }
-
-    void Say(Stage s, string why) { post(() => { if (!stopped && Changed != null) Changed(s, why); }); }
+    public override void Start() { new Thread(Run) { IsBackground = true, Name = "link" }.Start(); }
+    public override void Stop() { stopped = true; var s = socket; if (s != null) s.Close(); }
 
     void Run() {
         Say(Stage.Connecting, "");
@@ -146,7 +157,7 @@ sealed class Link {
                 if (first) { first = false; Say(Stage.Connected, ""); }
                 if (Interlocked.CompareExchange(ref queued, 1, 0) != 0) continue;      // the window is busy; the next one is newer anyway
                 var state = (Dictionary<string, object>)x;
-                post(() => { Interlocked.Exchange(ref queued, 0); if (!stopped && State != null) State(state); });
+                post(() => { Interlocked.Exchange(ref queued, 0); if (!stopped) Show(state); });
             }
         }
     }
@@ -157,7 +168,7 @@ sealed class Link {
     }
 
     /// <summary>Asks the phone to do something. Never kept for later: with no connection it fails at once.</summary>
-    public void Send(string what, Dictionary<string, object> with, Answer then) {
+    public override void Send(string what, Dictionary<string, object> with, Answer then) {
         var o = with == null ? new Dictionary<string, object>() : new Dictionary<string, object>(with); int id = ++next; o["id"] = id; o["do"] = what;
         bool sent = false;
         lock (waiting) if (outbox != null) { waiting[id] = then; outbox.Add(json.Serialize(o)); sent = true; }

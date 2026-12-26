@@ -2,7 +2,7 @@
 
     python desktop/build.py
 """
-import pathlib, subprocess
+import pathlib, shutil, subprocess
 
 HERE = pathlib.Path(__file__).resolve().parent
 NET = pathlib.Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319")
@@ -36,6 +36,9 @@ def main():
     exe = HERE / "RaceTimer.exe"
     subprocess.run([str(NET / "csc.exe"), "/nologo", "/target:winexe", "/optimize+", "/platform:anycpu", "/codepage:65001", f"/out:{exe}", f"/win32icon:{ico}", f"/win32manifest:{man}",
                     f"/resource:{ico},icon.ico", *[f"/r:{r}" for r in refs], *[str(f) for f in sorted(HERE.glob("*.cs"))]], check=True)
+    dll = HERE.parent / "adapter" / "halosdr.dll"
+    if dll.exists():
+        shutil.copyfile(dll, HERE / "halosdr.dll")      # the USB adapter's driver, loaded only when an adapter is used
     print("built", exe, exe.stat().st_size // 1024, "KB")
 
 

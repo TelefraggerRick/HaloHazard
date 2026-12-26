@@ -1,6 +1,10 @@
 __pycache__/
 desktop/build/
 phoneapp/build/
+adapter/build/
+adapter/*.dll
+adapter/*.lib
+adapter/*.pdb
 *.idsig
 
 # signs the Android app, keep it private
